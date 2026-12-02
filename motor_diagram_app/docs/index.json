@@ -1,5 +1,5 @@
 {
-  "current_version": "0.1.3",
+  "current_version": "0.1.5",
   "categories": [
     {"id": "changelog", "title": "Version History", "icon": "version_history", "type": "tree", "folder": "changelog"},
     {"id": "todo", "title": "TODO List", "icon": "todo", "type": "single", "file": "todo.md"},
@@ -9,7 +9,9 @@
     {"id": "credits", "title": "Credits", "icon": "credits", "type": "single", "file": "credits.md"}
   ],
   "versions": [
-    {"id": "v0.1.3", "date": "2026-11-06", "title": "Package Refactor & Edit Diagram", "file": "changelog/v0.1.3.md", "current": true},
+    {"id": "v0.1.5", "date": "2026-11-30", "title": "Port-Based Netlist, Unified Services & Compact Toolboxes", "file": "changelog/v0.1.5.md", "current": true},
+    {"id": "v0.1.4", "date": "2026-11-30", "title": "Form Architecture, Main Workspace & Toolbox Sync", "file": "changelog/v0.1.4.md"},
+    {"id": "v0.1.3", "date": "2026-11-06", "title": "Package Refactor & Edit Diagram", "file": "changelog/v0.1.3.md"},
     {"id": "v0.1.2", "date": "2026-11-06", "title": "Export Layout, Edit Diagram, Table Fixes", "file": "changelog/v0.1.2.md"},
     {"id": "v0.1.1.1", "date": "2026-10-16", "title": "Full Icon System", "file": "changelog/v0.1.1.1.md"},
     {"id": "v0.1.1", "date": "2026-10-10", "title": "Button Icons & Full Refactor", "file": "changelog/v0.1.1.md"},

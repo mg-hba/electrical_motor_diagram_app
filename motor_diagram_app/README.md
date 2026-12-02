@@ -1,6 +1,6 @@
 # Motor Winding Diagram
 
-Version 0.1.1.1
+Version 0.1.5
 
 A Kivy-based application for drawing 3-phase motor winding diagrams.
 
@@ -8,9 +8,11 @@ A Kivy-based application for drawing 3-phase motor winding diagrams.
 
 - Two Layer and Single Layer windings
 - Three coil patterns: Lap, Triangle, Concentric
-- Connection Mode with modular package
-- Box Select, Drag & Drop, Pencil
-- Zoom panel with 100x max and zoom box
+- Connection Mode powered by a Port-Based Netlist engine (`core/connection/`)
+- Box Select, Drag & Drop, Pencil with 2-button & 3-button conflict resolution
+- 3-Pane Main Workspace with docked ToolBar & compact synced Toolbox Forms
+- Unified FormBuilder (`forms/`) & consolidated `services/` architecture
+- Mutually exclusive interactive diagram toggles
 - Export: SVG, PDF, PNG, JPG, EPS, DXF
 - Icon-based UI (PNG with text fallback)
 - App Info with docs-driven content
@@ -18,7 +20,7 @@ A Kivy-based application for drawing 3-phase motor winding diagrams.
 ## Installation
 
     pip install -r requirements.txt
-    python main0.1.1.1.py
+    python main.py
 
 ## Project Structure
 

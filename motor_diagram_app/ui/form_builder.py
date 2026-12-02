@@ -49,6 +49,9 @@ class FormType:
     COMING_SOON = "coming_soon"
     PROJECT_WIZARD = "project_wizard"
     STANDALONE_PAGE = "standalone_page"
+    TOOLBOX_ZOOM = "toolbox_zoom"
+    TOOLBOX_CONNECTION = "toolbox_connection"
+    TOOLBOX_EDIT = "toolbox_edit"
     MAIN_MENU = "main_menu"
     PROMPT_INPUT = "prompt_input"
     CONFIRM = "confirm"
@@ -83,6 +86,7 @@ class FormConfig:
     show_header: bool = True
     show_close: bool = True
     allow_minimize: bool = True
+    start_minimized: bool = False
     show_version: bool = False
     show_menu_button: bool = False
     scrollable_body: bool = False
@@ -104,6 +108,7 @@ class FormConfig:
     duration: float = 0.0
     allow_duplicate: bool = True
     form_id: Optional[str] = None
+    state_key: Optional[str] = None
     body_builder: Optional[Callable[[BoxLayout, "FormWindow"], Any]] = None
     content_builder: Optional[Callable[["FormWindow"], Any]] = None
 
@@ -145,7 +150,7 @@ class FormStateStore:
             print(f"[FormStateStore] Error writing JSON for {key}: {exc}")
 
     @staticmethod
-    def save_form(form_id, x, y, height):
+    def save_form(form_id, x, y, height, width=None):
         if form_id == "main_body_bars":
             FormStateStore.save_dict(
                 form_id,
@@ -156,14 +161,14 @@ class FormStateStore:
                 },
             )
             return
-        FormStateStore.save_dict(
-            form_id,
-            {
-                "x": float(x),
-                "y": float(y),
-                "height": float(height),
-            },
-        )
+        payload = {
+            "x": float(x),
+            "y": float(y),
+            "height": float(height),
+        }
+        if width is not None:
+            payload["width"] = float(width)
+        FormStateStore.save_dict(form_id, payload)
 
 
 class ModalBackdrop(Widget):
@@ -214,15 +219,17 @@ class ModalBackdrop(Widget):
 
 
 class BottomResizeBar(Widget):
-    """Center-grip resize bar with generous touch hit area and no extra lines."""
+    """Bottom resize bar supporting center height resize and corner width+height resize."""
 
-    def __init__(self, on_delta_y, on_finish, **kwargs):
+    def __init__(self, on_delta_y, on_finish, on_delta_size=None, **kwargs):
         super().__init__(**kwargs)
         self.size_hint_y = None
         self.height = dp(DialogTheme.RESIZE_BAR_HEIGHT_DP)
         self._resizing = False
-        self._last_y = 0.0
+        self._resize_mode = "height"
+        self._last_pos = (0.0, 0.0)
         self._on_delta_y = on_delta_y
+        self._on_delta_size = on_delta_size
         self._on_finish = on_finish
 
         r = dp(DialogTheme.CARD_RADIUS)
@@ -231,6 +238,8 @@ class BottomResizeBar(Widget):
             self._bg_rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[0, 0, r, r])
             self._grip_color = Color(*DialogTheme.RESIZE_HANDLE_COLOR)
             self._grip_line = Line(points=[0, 0, 0, 0], width=dp(2.2))
+            self._left_corner = Line(points=[0, 0, 0, 0], width=dp(1.6))
+            self._right_corner = Line(points=[0, 0, 0, 0], width=dp(1.6))
 
         self.bind(pos=self._sync_canvas, size=self._sync_canvas)
 
@@ -251,19 +260,47 @@ class BottomResizeBar(Widget):
         cy = self.y + self.height * 0.5
         self._grip_line.points = [cx - grip_w * 0.5, cy, cx + grip_w * 0.5, cy]
 
+        inset = dp(6)
+        arm = dp(7)
+        self._left_corner.points = [
+            self.x + inset, self.y + inset + arm,
+            self.x + inset, self.y + inset,
+            self.x + inset + arm, self.y + inset,
+        ]
+        self._right_corner.points = [
+            self.right - inset - arm, self.y + inset,
+            self.right - inset, self.y + inset,
+            self.right - inset, self.y + inset + arm,
+        ]
+
     def on_touch_down(self, touch):
         if self._hit_test(touch.pos):
             touch.grab(self)
             self._resizing = True
-            self._last_y = touch.y
+            self._last_pos = touch.pos
+            corner_w = min(dp(28), self.width * 0.22)
+            if touch.x >= self.right - corner_w:
+                self._resize_mode = "bottom_right"
+            elif touch.x <= self.x + corner_w:
+                self._resize_mode = "bottom_left"
+            else:
+                self._resize_mode = "height"
             return True
         return super().on_touch_down(touch)
 
     def on_touch_move(self, touch):
         if touch.grab_current is self and self._resizing:
-            dy = touch.y - self._last_y
-            self._last_y = touch.y
-            if self._on_delta_y:
+            dx = touch.x - self._last_pos[0]
+            dy = touch.y - self._last_pos[1]
+            self._last_pos = touch.pos
+            if self._on_delta_size is not None:
+                if self._resize_mode == "bottom_right":
+                    self._on_delta_size(dx, -dy, "bottom_right")
+                elif self._resize_mode == "bottom_left":
+                    self._on_delta_size(-dx, -dy, "bottom_left")
+                else:
+                    self._on_delta_size(0.0, -dy, "height")
+            elif self._on_delta_y:
                 self._on_delta_y(dy)
             return True
         return super().on_touch_move(touch)
@@ -500,15 +537,18 @@ class FormWindow(BoxLayout):
 
         self.title = self.config.title
         self.comment = self.config.comment
+        self.state_key = self.config.state_key or form_id
         self.scope_id = f"form:{form_id}"
         self.parent_container = parent_container
         self.parent_form = parent_form
         self.action_host = action_host
         self.child_forms = []
+        self._locked_by_children = set()
         self.fullscreen = bool(fullscreen or self.config.fullscreen)
         self.on_footer_action = on_footer_action or self.config.on_footer_action
         self.on_minimize_state = on_minimize_state
         self.on_close_state = on_close_state
+        self.min_width = dp(DialogTheme.MIN_WIDTH_DP)
         self.min_height = dp(
             min_height_dp
             if min_height_dp is not None
@@ -517,6 +557,7 @@ class FormWindow(BoxLayout):
 
         self._is_minimized = False
         self._minimized_by_parent = False
+        self._normal_width = None
         self._normal_height = None
         self._saved_pos_before_min = None
         self._geometry_ready = False
@@ -626,6 +667,7 @@ class FormWindow(BoxLayout):
         if not self.fullscreen:
             self.resize_bar = BottomResizeBar(
                 on_delta_y=self._on_resize_delta,
+                on_delta_size=self._on_resize_size_delta,
                 on_finish=self._persist_geometry,
             )
             self.add_widget(self.resize_bar)
@@ -799,14 +841,18 @@ class FormWindow(BoxLayout):
     def _init_geometry(self, *_dt):
         if self.parent_container is None:
             return
-        pw = max(1.0, float(self.parent_container.width))
-        ph = max(1.0, float(self.parent_container.height))
+        pw = float(self.parent_container.width)
+        ph = float(self.parent_container.height)
+        if pw <= 20.0 or ph <= 20.0:
+            Clock.schedule_once(self._init_geometry, 0.05)
+            return
         px = float(self.parent_container.x)
         py = float(self.parent_container.y)
 
         if self.fullscreen:
             self.pos = (px, py)
             self.size = (pw, ph)
+            self._normal_width = self.width
             self._normal_height = self.height
             self._geometry_ready = True
             return
@@ -816,16 +862,12 @@ class FormWindow(BoxLayout):
         default_y = py + (ph - default_h) * 0.5
 
         saved = None
-        if not self.config.modal and self.form_type not in (
-            FormType.NOTIFICATION,
-            FormType.CONFIRM,
-            FormType.PROMPT_INPUT,
-            FormType.CONFLICT,
-        ):
-            saved = FormStateStore.load_all().get(self.form_id)
+        if self.form_type != FormType.MAIN_FORM:
+            saved = FormStateStore.load_all().get(self.state_key)
 
-        if saved:
-            target_h = max(float(saved.get("height", default_h)), self.min_height)
+        if isinstance(saved, dict) and saved:
+            target_w = min(pw, max(self.min_width, float(saved.get("width", target_w))))
+            target_h = min(ph * 0.96, max(self.min_height, float(saved.get("height", default_h))))
             target_x = float(saved.get("x", default_x))
             target_y = float(saved.get("y", default_y))
         else:
@@ -835,10 +877,93 @@ class FormWindow(BoxLayout):
 
         self.width = target_w
         self.height = target_h
+        self._normal_width = target_w
+        self._normal_height = target_h
+        was_minimized = self._is_minimized
+        self.pos = (target_x, target_y)
+        self._clamp_bounds()
+        self._saved_pos_before_min = (self.x, self.y)
+        self._geometry_ready = True
+
+        if not (isinstance(saved, dict) and "width" in saved and "height" in saved and "x" in saved and "y" in saved):
+            self._persist_geometry()
+
+        if was_minimized or (self.config.start_minimized and self.config.allow_minimize and not self.config.modal):
+            self._is_minimized = False
+            self._set_minimized_state(True, by_parent=False)
+
+    def switch_state_profile(
+        self,
+        state_key: str,
+        size_preset: Optional[str] = None,
+        size_hint: Optional[tuple] = None,
+        size_dp: Optional[tuple] = None,
+        height_dp: Optional[float] = None,
+        min_height_dp: Optional[float] = None,
+    ):
+        """Switch this FormWindow to an independent JSON state_key and size profile."""
+        if not state_key:
+            return
+
+        if (
+            self._geometry_ready
+            and not self._is_minimized
+            and not self.fullscreen
+            and self.form_type != FormType.MAIN_FORM
+            and self.state_key != state_key
+        ):
+            self._persist_geometry()
+
+        self.state_key = state_key
+        if size_preset is not None:
+            self.config.size_preset = size_preset
+        self.config.size_hint = size_hint
+        self.config.size_dp = size_dp
+        self.config.height_dp = height_dp
+        self.config.min_height_dp = min_height_dp
+        self.min_height = dp(
+            min_height_dp if min_height_dp is not None else DialogTheme.MIN_HEIGHT_DP
+        )
+
+        if not self._geometry_ready or self.fullscreen or self.parent_container is None:
+            return
+
+        pw = float(self.parent_container.width)
+        ph = float(self.parent_container.height)
+        if pw <= 20.0 or ph <= 20.0:
+            return
+        px = float(self.parent_container.x)
+        py = float(self.parent_container.y)
+
+        target_w, default_h = self._resolve_target_size(pw, ph)
+        default_x = px + (pw - target_w) * 0.5
+        default_y = py + (ph - default_h) * 0.5
+
+        saved = (
+            FormStateStore.load_all().get(self.state_key)
+            if self.form_type != FormType.MAIN_FORM
+            else None
+        )
+
+        if isinstance(saved, dict) and saved:
+            target_w = min(pw, max(self.min_width, float(saved.get("width", target_w))))
+            target_h = min(ph * 0.96, max(self.min_height, float(saved.get("height", default_h))))
+            target_x = float(saved.get("x", default_x))
+            target_y = float(saved.get("y", default_y))
+        else:
+            target_h = default_h
+            target_x = default_x
+            target_y = default_y
+
+        self.width = target_w
+        self.height = target_h
+        self._normal_width = target_w
         self._normal_height = target_h
         self.pos = (target_x, target_y)
         self._clamp_bounds()
-        self._geometry_ready = True
+
+        if not (isinstance(saved, dict) and "width" in saved and "height" in saved and "x" in saved and "y" in saved):
+            self._persist_geometry()
 
     def _on_parent_change(self, instance, _val):
         if not self._geometry_ready or self._is_minimized:
@@ -846,14 +971,24 @@ class FormWindow(BoxLayout):
         if self.fullscreen:
             self.pos = (instance.x, instance.y)
             self.size = (max(1, instance.width), max(1, instance.height))
+            self._normal_width = self.width
             self._normal_height = self.height
             return
 
-        target_w, _ = self._resolve_target_size(max(1.0, instance.width), max(1.0, instance.height))
-        self.width = target_w
-        if not FormStateStore.load_all().get(self.form_id):
-            self.x = instance.x + (instance.width - self.width) * 0.5
-            self.y = instance.y + (instance.height - self.height) * 0.5
+        pw = float(instance.width)
+        ph = float(instance.height)
+        if pw <= 20.0 or ph <= 20.0:
+            return
+        saved = FormStateStore.load_all().get(self.state_key) if self.form_type != FormType.MAIN_FORM else None
+        if isinstance(saved, dict) and "width" in saved:
+            self.width = min(pw, max(self.min_width, self._normal_width or self.width))
+        else:
+            target_w, _ = self._resolve_target_size(pw, ph)
+            self.width = target_w
+            self._normal_width = target_w
+        if not saved:
+            self.x = instance.x + (pw - self.width) * 0.5
+            self.y = instance.y + (ph - self.height) * 0.5
         self._clamp_bounds()
 
     def _clamp_bounds(self):
@@ -879,19 +1014,37 @@ class FormWindow(BoxLayout):
         self._clamp_bounds()
 
     def _on_resize_delta(self, dy):
+        self._on_resize_size_delta(0.0, -dy, "height")
+
+    def _on_resize_size_delta(self, dw, dh, mode="height"):
         if self._is_minimized or self.fullscreen:
             return
-        new_h = self.height - dy
-        if new_h < self.min_height:
-            return
-        delta_h = new_h - self.height
-        self.height = new_h
-        self.y -= delta_h
-        self._normal_height = self.height
+        pw = float(self.parent_container.width) if self.parent_container is not None else self.width
+        ph = float(self.parent_container.height) if self.parent_container is not None else self.height
+
+        if dw != 0.0:
+            max_w = max(self.min_width, pw)
+            new_w = min(max(self.width + dw, self.min_width), max_w)
+            actual_dw = new_w - self.width
+            self.width = new_w
+            if mode == "bottom_left":
+                self.x -= actual_dw
+            self._normal_width = self.width
+
+        if dh != 0.0:
+            max_h = max(self.min_height, ph * 0.96)
+            new_h = min(max(self.height + dh, self.min_height), max_h)
+            actual_dh = new_h - self.height
+            self.height = new_h
+            self.y -= actual_dh
+            self._normal_height = self.height
+
         self._clamp_bounds()
 
     def _set_minimized_state(self, minimize, by_parent=False):
         if minimize and not self._is_minimized:
+            self._persist_geometry()
+            self._normal_width = self.width
             self._normal_height = self.height
             self._minimized_by_parent = by_parent
             self._saved_pos_before_min = (self.x, self.y)
@@ -920,6 +1073,8 @@ class FormWindow(BoxLayout):
                 self.pos = (-20000.0, -20000.0)
 
             for child in list(self.child_forms):
+                if child.form_id in self._locked_by_children:
+                    continue
                 child._set_minimized_state(True, by_parent=True)
             if callable(self.on_minimize_state):
                 self.on_minimize_state(self, True)
@@ -947,7 +1102,9 @@ class FormWindow(BoxLayout):
                 self.size = (max(1, self.parent_container.width), max(1, self.parent_container.height))
                 self._normal_height = self.height
             else:
+                restore_w = max(self._normal_width or self.width, self.min_width)
                 restore_h = max(self._normal_height or dp(260), self.min_height)
+                self.width = restore_w
                 self.height = restore_h
                 if self._saved_pos_before_min is not None:
                     self.pos = self._saved_pos_before_min
@@ -962,12 +1119,48 @@ class FormWindow(BoxLayout):
             if callable(self.on_minimize_state):
                 self.on_minimize_state(self, False)
 
+    def lock_for_child(self, child_form):
+        if self.fullscreen or self._closed or child_form is None:
+            return
+        cid = getattr(child_form, "form_id", None)
+        if not cid:
+            return
+        self._locked_by_children.add(cid)
+        if not self._is_minimized:
+            self._set_minimized_state(True, by_parent=False)
+        else:
+            self.disabled = True
+        a_host = self.action_host or form_manager.action_host
+        if a_host is not None and hasattr(a_host, "set_dock_button_enabled"):
+            a_host.set_dock_button_enabled(self.form_id, False)
+        if not getattr(child_form, "_is_minimized", False) and hasattr(child_form, "bring_to_front"):
+            child_form.bring_to_front()
+
+    def unlock_for_child(self, child_form):
+        cid = getattr(child_form, "form_id", None)
+        if cid:
+            self._locked_by_children.discard(cid)
+        if self._closed or self._locked_by_children:
+            return
+        a_host = self.action_host or form_manager.action_host
+        if a_host is not None and hasattr(a_host, "set_dock_button_enabled"):
+            a_host.set_dock_button_enabled(self.form_id, True)
+        if self._is_minimized:
+            self._set_minimized_state(False, by_parent=False)
+        else:
+            self.disabled = False
+            self.bring_to_front()
+
     def toggle_minimize(self, from_parent=False):
+        if self._locked_by_children:
+            return
         if self.config.modal or not self.config.allow_minimize:
             return
         self._set_minimized_state(not self._is_minimized, by_parent=from_parent)
 
     def restore_form(self):
+        if self._locked_by_children:
+            return
         if self._is_minimized:
             self._set_minimized_state(False, by_parent=False)
         else:
@@ -984,15 +1177,17 @@ class FormWindow(BoxLayout):
     def close_form(self):
         if self._closed:
             return
+        self._persist_geometry()
         self._closed = True
 
         for child in list(self.child_forms):
             child.close_form()
         self.child_forms.clear()
 
-        if self.parent_form is not None and hasattr(self.parent_form, "child_forms"):
-            if self in self.parent_form.child_forms:
-                self.parent_form.child_forms.remove(self)
+        p_form = self.parent_form
+        if p_form is not None and hasattr(p_form, "child_forms"):
+            if self in p_form.child_forms:
+                p_form.child_forms.remove(self)
 
         button_manager.clear_scope(self.scope_id)
         button_manager.clear_scope(f"{self.scope_id}:footer")
@@ -1011,6 +1206,9 @@ class FormWindow(BoxLayout):
         if callable(self.on_close_state):
             self.on_close_state(self)
 
+        if p_form is not None and hasattr(p_form, "unlock_for_child"):
+            p_form.unlock_for_child(self)
+
     def _emit_footer_action(self, action_name):
         if callable(self.on_footer_action):
             self.on_footer_action(action_name, self)
@@ -1018,18 +1216,14 @@ class FormWindow(BoxLayout):
     def _persist_geometry(self):
         if not self._geometry_ready or self._is_minimized or self.fullscreen:
             return
-        if self.config.modal or self.form_type in (
-            FormType.NOTIFICATION,
-            FormType.CONFIRM,
-            FormType.PROMPT_INPUT,
-            FormType.CONFLICT,
-        ):
+        if self.form_type == FormType.MAIN_FORM:
             return
         FormStateStore.save_form(
-            self.form_id,
+            self.state_key,
             self.x,
             self.y,
             self._normal_height or self.height,
+            width=self._normal_width or self.width,
         )
 
 
@@ -1159,23 +1353,26 @@ class FormManager:
 
     def _lazy_load_builder(self, form_type: str):
         mapping = {
-            FormType.MOTOR_INFO: ("dialogs.motor_info", "build_motor_info_dialog"),
-            FormType.APP_INFO: ("dialogs.app_info", "build_app_info_dialog"),
-            FormType.COILS_PER_POLE: ("dialogs.coils_per_pole_dialog", "build_coils_per_pole_dialog"),
-            FormType.DRAW_STYLE: ("dialogs.draw_style_dialog", "build_draw_style_dialog"),
-            FormType.COMMENTS: ("dialogs.comments_dialog", "build_comments_dialog"),
-            FormType.COMING_SOON: ("dialogs.coming_soon_dialog", "build_coming_soon_dialog"),
-            FormType.CHANGELOG_VIEWER: ("dialogs.changelog_viewer", "build_changelog_viewer_dialog"),
-            FormType.DOCS_VIEWER: ("dialogs.docs_viewer", "build_docs_viewer_dialog"),
-            FormType.IMPORT: ("dialogs.import_dialog", "build_import_dialog"),
-            FormType.JM_SETUP: ("dialogs.jm_setup", "build_jm_setup_dialog"),
-            FormType.LOG_MANAGER: ("dialogs.log_manager", "build_log_manager_dialog"),
-            FormType.OPEN_SAVE: ("dialogs.open_save", "build_open_save_dialog"),
-            FormType.EXPORT: ("exporters.export_dialog", "build_export_dialog"),
-            FormType.CONFLICT: ("ui.conflict_dialog", "build_conflict_dialog"),
-            FormType.MAIN_MENU: ("ui.main_menu", "build_main_menu_dialog"),
-            FormType.PROJECT_WIZARD: ("dialogs.project_setup.setup_wizard", "build_wizard_dialog"),
-            FormType.STANDALONE_PAGE: ("dialogs.project_setup.project_setup", "build_standalone_dialog"),
+            FormType.MOTOR_INFO: ("forms.motor_info_form", "build_motor_info_form"),
+            FormType.APP_INFO: ("forms.app_info_form", "build_app_info_form"),
+            FormType.COILS_PER_POLE: ("forms.coils_per_pole_form", "build_coils_per_pole_form"),
+            FormType.DRAW_STYLE: ("forms.draw_style_form", "build_draw_style_form"),
+            FormType.COMMENTS: ("forms.comments_form", "build_comments_form"),
+            FormType.COMING_SOON: ("forms.coming_soon_form", "build_coming_soon_form"),
+            FormType.CHANGELOG_VIEWER: ("forms.changelog_viewer_form", "build_changelog_viewer_form"),
+            FormType.DOCS_VIEWER: ("forms.docs_viewer_form", "build_docs_viewer_form"),
+            FormType.IMPORT: ("forms.import_form", "build_import_form"),
+            FormType.JM_SETUP: ("forms.jm_setup_form", "build_jm_setup_form"),
+            FormType.LOG_MANAGER: ("forms.log_manager_form", "build_log_manager_form"),
+            FormType.OPEN_SAVE: ("forms.open_save_form", "build_open_save_form"),
+            FormType.EXPORT: ("forms.export_form", "build_export_form"),
+            FormType.CONFLICT: ("forms.conflict_form", "build_conflict_form"),
+            FormType.MAIN_MENU: ("forms.main_menu_form", "build_main_menu_form"),
+            FormType.PROJECT_WIZARD: ("forms.project_wizard_form", "build_wizard_form"),
+            FormType.STANDALONE_PAGE: ("forms.project_wizard_form", "build_standalone_form"),
+            FormType.TOOLBOX_ZOOM: ("forms.toolbox_form", "build_zoom_toolbox_form"),
+            FormType.TOOLBOX_CONNECTION: ("forms.toolbox_form", "build_connection_toolbox_form"),
+            FormType.TOOLBOX_EDIT: ("forms.toolbox_form", "build_edit_toolbox_form"),
         }
         target = mapping.get(form_type)
         if not target:
@@ -1212,9 +1409,16 @@ class FormManager:
         if kwargs:
             cfg.payload = {**cfg.payload, **kwargs}
 
+        state_key = cfg.state_key or cfg.form_id or form_type
+        cfg.state_key = state_key
+
         if not cfg.allow_duplicate:
             for existing in list(self._stack):
-                if existing.form_type == form_type and not existing._closed:
+                if existing._closed:
+                    continue
+                if existing.state_key == state_key or (
+                    form_type == FormType.PROJECT_WIZARD and existing.form_type == FormType.PROJECT_WIZARD
+                ):
                     existing.restore_form()
                     return existing
 
@@ -1232,11 +1436,44 @@ class FormManager:
         if container is None:
             return None
 
-        p_form = parent_form if parent_form is not None else self.main_form
+        child_capable_types = {
+            FormType.COILS_PER_POLE,
+            FormType.DOCS_VIEWER,
+            FormType.CHANGELOG_VIEWER,
+            FormType.OPEN_SAVE,
+            FormType.COMING_SOON,
+            FormType.COMMENTS,
+        }
+        non_locking_types = {
+            FormType.NOTIFICATION,
+            FormType.MAIN_FORM,
+            FormType.MAIN_MENU,
+            FormType.TOOLBOX_ZOOM,
+            FormType.TOOLBOX_CONNECTION,
+            FormType.TOOLBOX_EDIT,
+        }
+
+        if parent_form is not None:
+            p_form = parent_form
+        elif form_type in child_capable_types:
+            detected = None
+            for existing in reversed(self._stack):
+                if (
+                    not existing._closed
+                    and not existing.fullscreen
+                    and not existing._is_minimized
+                    and existing.form_type not in non_locking_types
+                ):
+                    detected = existing
+                    break
+            p_form = detected if detected is not None else self.main_form
+        else:
+            p_form = self.main_form
+
         a_host = action_host if action_host is not None else self.action_host
 
         form_id = cfg.form_id or (
-            form_type if not cfg.allow_duplicate else f"{form_type}_{uuid.uuid4().hex[:6]}"
+            state_key if not cfg.allow_duplicate else f"{state_key}_{uuid.uuid4().hex[:6]}"
         )
 
         builder = cfg.content_builder or self._builders.get(form_type)
@@ -1273,6 +1510,18 @@ class FormManager:
                 builder(form)
             self._forms_by_id[form_id] = form
             self._stack.append(form)
+
+        if (
+            p_form is not None
+            and not p_form.fullscreen
+            and not form.fullscreen
+            and form_type != FormType.NOTIFICATION
+            and hasattr(p_form, "lock_for_child")
+        ):
+            p_form.lock_for_child(form)
+
+        if cfg.start_minimized and cfg.allow_minimize and not cfg.modal and not form.fullscreen:
+            form._set_minimized_state(True, by_parent=False)
 
         if cfg.duration and cfg.duration > 0:
             ev = Clock.schedule_once(

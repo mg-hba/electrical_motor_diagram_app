@@ -6,7 +6,7 @@ Version: 0.1.5
 ================================================================================
 """
 
-from managers.json_manager import json_manager
+from services.json_manager import json_manager
 from utils.constants import (
     MAIN_DIAGRAM_BASE_OFFSET_Y, PHASE_DIAGRAM_BASE_OFFSET_Y,
     EDIT_DIAMOND_SIZE_WORLD, EDIT_HIT_RADIUS_WORLD,
@@ -47,9 +47,15 @@ def reset_edit_shifts(diagram):
     diagram._rebuild_all()
 
 
+def _get_main_diamond_base_y(diagram):
+    if hasattr(diagram, "get_main_diamond_base_y"):
+        return float(diagram.get_main_diamond_base_y())
+    return float(MAIN_DIAGRAM_BASE_OFFSET_Y)
+
+
 def get_edit_diamonds(diagram):
     x_diamond = -1.0
-    main_y = (diagram.GRID_y_min + MAIN_DIAGRAM_BASE_OFFSET_Y +
+    main_y = (diagram.GRID_y_min + _get_main_diamond_base_y(diagram) +
               diagram.edit_current_main_shift)
     phase_y = (diagram.GRID_y_min + PHASE_DIAGRAM_BASE_OFFSET_Y +
                diagram.edit_current_phase_shift)
@@ -109,7 +115,7 @@ def handle_edit_touch_move(diagram, touch):
     world_y = round(world_y)
 
     if diagram.edit_drag_target == 'main':
-        new_shift = world_y - diagram.GRID_y_min - MAIN_DIAGRAM_BASE_OFFSET_Y
+        new_shift = world_y - diagram.GRID_y_min - _get_main_diamond_base_y(diagram)
         diagram.edit_current_main_shift = float(new_shift)
     else:
         new_shift = world_y - diagram.GRID_y_min - PHASE_DIAGRAM_BASE_OFFSET_Y

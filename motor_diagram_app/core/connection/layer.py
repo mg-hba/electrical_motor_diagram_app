@@ -1,144 +1,159 @@
 """
 ================================================================================
 File: core/connection/layer.py
-Purpose: Facade for connection system with R/U groups.
-         Adds shift_y for main diagram vertical shift.
-         Uses ConnectionMode enum for mutually exclusive states.
-Version: 0.1.4
+Purpose: Unified facade for Port-Based Netlist connection system, Undo/Redo,
+         clean v0.1.5 JSON I/O, net highlighting, and diagram integration.
+Version: 0.1.5
 ================================================================================
 """
 
-from core.connection.mode import ConnectionMode
-from core.connection.models import WirePoint, Junction, LineSegment
-from core.connection.topology import Topology
-from core.connection.operations import Operations, ConflictInfo
-from core.connection.selection import (
-    SelectionState, HitTester, compute_tolerance, box_select,
-)
-from core.connection.renderer import ConnectionRenderer
-from core.connection.layer_history import HistoryManager
-from core.connection.layer_json import JsonIO
-from core.connection.group_ops import GroupOps
+from typing import Dict, List, Optional, Set, Tuple
 
-from utils.constants import (
-    SPLIT_EPSILON,
-    ERROR_CANNOT_DELETE_JUNCTION,
-    ERROR_WIRE_POINT_NOT_DELETABLE,
-    ERROR_SHORT_CIRCUIT,
+from core.connection.graph import ConnectionGraph
+from core.connection.models import (
+    ConflictInfo,
+    ConnectionMode,
+    ConnectionNode,
+    WireLine,
 )
+from core.connection.operations import Operations
+from core.connection.renderer import ConnectionRenderer
+from core.connection.selection import (
+    HitTester,
+    SelectionState,
+    box_select,
+    compute_tolerance,
+)
+from utils.constants import (
+    ERROR_CANNOT_DELETE_JUNCTION,
+    ERROR_SHORT_CIRCUIT,
+    ERROR_WIRE_POINT_NOT_DELETABLE,
+    ERROR_WIRE_POINT_NOT_MOVABLE,
+    UNDO_STACK_SIZE,
+)
+
+
+class _HistoryManager:
+
+    def __init__(self, max_size: int = UNDO_STACK_SIZE):
+        self._max_size = max_size
+        self._undo_stack: List[dict] = []
+        self._redo_stack: List[dict] = []
+        self._initial_snapshot: Optional[dict] = None
+
+    def capture_initial(self, snapshot: dict):
+        self._initial_snapshot = snapshot
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+
+    def push(self, before_snapshot: dict, after_snapshot: dict):
+        if before_snapshot != after_snapshot:
+            self._undo_stack.append(before_snapshot)
+            if len(self._undo_stack) > self._max_size:
+                self._undo_stack.pop(0)
+            self._redo_stack.clear()
+
+    def undo(self, current_snapshot: dict) -> Optional[dict]:
+        if not self._undo_stack:
+            return None
+        self._redo_stack.append(current_snapshot)
+        return self._undo_stack.pop()
+
+    def redo(self, current_snapshot: dict) -> Optional[dict]:
+        if not self._redo_stack:
+            return None
+        self._undo_stack.append(current_snapshot)
+        return self._redo_stack.pop()
+
+    def reset_to_initial(self, current_snapshot: dict) -> Optional[dict]:
+        if self._initial_snapshot is None:
+            return None
+        self._undo_stack.append(current_snapshot)
+        return self._initial_snapshot
+
+    def can_undo(self) -> bool:
+        return len(self._undo_stack) > 0
+
+    def can_redo(self) -> bool:
+        return len(self._redo_stack) > 0
+
+    def clear(self):
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._initial_snapshot = None
 
 
 class ConnectionLayer:
 
-    ###################################
-    ##########__init__#################
-    ###################################
     def __init__(self, view):
         self.view = view
 
-        self.wire_points = []
-        self.junctions = []
-        self.lines = []
-        self.phase_endpoints = {}
+        self.nodes: List[ConnectionNode] = []
+        self.lines: List[WireLine] = []
+        self.phase_endpoints: Dict[str, str] = {}
 
-        # `active` = panel is open (not a mode)
         self.active = False
-        # Single mutually-exclusive input mode
         self._mode = ConnectionMode.SELECT
-        # Sub-flag of DELETE mode (group-clear variant)
         self.group_clear_mode = False
 
         self.selection = SelectionState()
-
-        self._topo = Topology(self.wire_points, self.junctions, self.lines)
-        self._ops = Operations(self.wire_points, self.junctions, self.lines)
-        self._hit = HitTester(self.wire_points, self.junctions, self.lines)
+        self.graph = ConnectionGraph(self.nodes, self.lines)
+        self._ops = Operations(self.graph)
+        self._hit = HitTester(self.graph)
         self.renderer = ConnectionRenderer(self)
-        self._history = HistoryManager()
-        self._json = JsonIO(self)
-        self._group = GroupOps(self.wire_points, self.junctions,
-                                self.lines, self._topo)
+        self._history = _HistoryManager()
 
-        self._last_error = None
-        self.shift_y = 0.0
-    ###################################
-    ##########end of __init__#########
-    ###################################
+        self._last_error: Optional[str] = None
+        self.shift_y: float = 0.0
 
-    ###################################
-    ##########MODE PROPERTIES##########
-    ###################################
-    # Read-only backward-compatible properties.
-    # Assignment (`connection.delete_mode = True`) is no longer allowed.
-    # Use setters: set_delete_mode / set_crossing_mode / ...
+    # ------------------------------------------------------------------
+    # Compatibility & Mode Properties
+    # ------------------------------------------------------------------
     @property
-    def delete_mode(self):
+    def wire_points(self) -> List[ConnectionNode]:
+        return [n for n in self.nodes if n.kind == "source"]
+
+    @property
+    def junctions(self) -> List[ConnectionNode]:
+        return [n for n in self.nodes if n.kind == "node"]
+
+    @property
+    def delete_mode(self) -> bool:
         return self._mode == ConnectionMode.DELETE
 
     @property
-    def crossing_mode(self):
+    def crossing_mode(self) -> bool:
         return self._mode == ConnectionMode.CROSSING
 
     @property
-    def pencil_mode(self):
+    def pencil_mode(self) -> bool:
         return self._mode == ConnectionMode.PENCIL
 
     @property
-    def select_box_mode(self):
+    def select_box_mode(self) -> bool:
         return self._mode == ConnectionMode.SELECT_BOX
 
-    def get_mode(self):
-        """Return current ConnectionMode (debug / tests)."""
+    def get_mode(self) -> ConnectionMode:
         return self._mode
-    ###################################
-    ##########end of MODE PROPERTIES###
-    ###################################
 
-    ###################################
-    ##########selected_wire_ids########
-    ###################################
     @property
-    def selected_wire_ids(self):
+    def selected_wire_ids(self) -> Set[str]:
         return self.selection.wire_ids
-    ###################################
-    ##########end of selected_wire_ids
-    ###################################
 
-    ###################################
-    ##########selected_junction_ids####
-    ###################################
     @property
-    def selected_junction_ids(self):
+    def selected_junction_ids(self) -> Set[str]:
         return self.selection.junction_ids
-    ###################################
-    ##########end of selected_junction_ids
-    ###################################
 
-    ###################################
-    ##########selected_line_ids########
-    ###################################
     @property
-    def selected_line_ids(self):
+    def selected_line_ids(self) -> Set[str]:
         return self.selection.line_ids
-    ###################################
-    ##########end of selected_line_ids
-    ###################################
 
-    ###################################
-    ##########pending_delete_ids#######
-    ###################################
     @property
-    def pending_delete_ids(self):
+    def pending_delete_ids(self) -> Set[str]:
         return self.selection.pending_delete_ids
-    ###################################
-    ##########end of pending_delete_ids
-    ###################################
 
-    ###################################
-    ##########set_active###############
-    ###################################
-    def set_active(self, active):
-        self.active = active
+    def set_active(self, active: bool):
+        self.active = bool(active)
         if active:
             self._mode = ConnectionMode.SELECT
             self._history.capture_initial(self.snapshot())
@@ -147,14 +162,8 @@ class ConnectionLayer:
             self._mode = ConnectionMode.SELECT
             self.group_clear_mode = False
             self.selection.pending_delete_ids.clear()
-    ###################################
-    ##########end of set_active#######
-    ###################################
 
-    ###################################
-    ##########set_delete_mode##########
-    ###################################
-    def set_delete_mode(self, active):
+    def set_delete_mode(self, active: bool):
         if active:
             self._mode = ConnectionMode.DELETE
         else:
@@ -162,14 +171,8 @@ class ConnectionLayer:
                 self._mode = ConnectionMode.SELECT
             self.selection.pending_delete_ids.clear()
             self.clear_selection()
-    ###################################
-    ##########end of set_delete_mode##
-    ###################################
 
-    ###################################
-    ##########set_crossing_mode########
-    ###################################
-    def set_crossing_mode(self, active):
+    def set_crossing_mode(self, active: bool):
         if active:
             self._mode = ConnectionMode.CROSSING
             self.selection.pending_delete_ids.clear()
@@ -177,280 +180,238 @@ class ConnectionLayer:
         else:
             if self._mode == ConnectionMode.CROSSING:
                 self._mode = ConnectionMode.SELECT
-    ###################################
-    ##########end of set_crossing_mode
-    ###################################
 
-    ###################################
-    ##########set_pencil_mode##########
-    ###################################
-    def set_pencil_mode(self, active):
+    def set_pencil_mode(self, active: bool):
         if active:
             self._mode = ConnectionMode.PENCIL
             self.selection.pending_delete_ids.clear()
         else:
             if self._mode == ConnectionMode.PENCIL:
                 self._mode = ConnectionMode.SELECT
-    ###################################
-    ##########end of set_pencil_mode##
-    ###################################
 
-    ###################################
-    ##########set_select_box_mode######
-    ###################################
-    def set_select_box_mode(self, active):
+    def set_select_box_mode(self, active: bool):
         if active:
             self._mode = ConnectionMode.SELECT_BOX
         else:
             if self._mode == ConnectionMode.SELECT_BOX:
                 self._mode = ConnectionMode.SELECT
-    ###################################
-    ##########end of set_select_box_mode
-    ###################################
 
-    ###################################
-    ##########set_group_clear_mode#####
-    ###################################
-    def set_group_clear_mode(self, active):
-        self.group_clear_mode = active
-    ###################################
-    ##########end of set_group_clear_mode
-    ###################################
+    def set_group_clear_mode(self, active: bool):
+        self.group_clear_mode = bool(active)
 
-    ###################################
-    ##########clear_selection##########
-    ###################################
     def clear_selection(self):
         self.selection.clear()
-        for wire in self.wire_points:
-            wire.selected = False
-        for junction in self.junctions:
-            junction.selected = False
-        for line in self.lines:
-            line.selected = False
-    ###################################
-    ##########end of clear_selection##
-    ###################################
+        for n in self.nodes:
+            n.selected = False
+        for ln in self.lines:
+            ln.selected = False
 
-    ###################################
-    ##########get_selected_names#######
-    ###################################
-    def get_selected_names(self):
-        names = []
-        for wire in self.wire_points:
-            if wire.wire_id in self.selection.wire_ids:
-                names.append(wire.wire_id)
-        for junction in self.junctions:
-            if junction.junction_id in self.selection.junction_ids:
-                names.append(junction.junction_id)
-        for line in self.lines:
-            if line.line_id in self.selection.line_ids:
-                names.append(line.line_id)
+    def get_selected_names(self) -> List[str]:
+        names: List[str] = []
+        for n in self.nodes:
+            if n.node_id in self.selection.node_ids:
+                names.append(n.node_id)
+        for ln in self.lines:
+            if ln.line_id in self.selection.line_ids:
+                names.append(ln.line_id)
         return names
-    ###################################
-    ##########end of get_selected_names
-    ###################################
 
-    ###################################
-    ##########get_last_error###########
-    ###################################
-    def get_last_error(self):
+    def get_highlighted_net(self) -> Tuple[Set[str], Set[str]]:
+        if not self.selection.has_any():
+            return set(), set()
+        return self.graph.get_connected_net(
+            self.selection.node_ids,
+            self.selection.line_ids,
+        )
+
+    def get_last_error(self) -> Optional[str]:
         return self._last_error
-    ###################################
-    ##########end of get_last_error###
-    ###################################
 
-    ###################################
-    ##########clear_last_error#########
-    ###################################
     def clear_last_error(self):
         self._last_error = None
-    ###################################
-    ##########end of clear_last_error
-    ###################################
 
-    ###################################
-    ##########_push_undo###############
-    ###################################
-    def _push_undo(self, before_snapshot):
+    # ------------------------------------------------------------------
+    # History & Snapshots
+    # ------------------------------------------------------------------
+    def _push_undo(self, before_snapshot: dict):
         self._history.push(before_snapshot, self.snapshot())
-    ###################################
-    ##########end of _push_undo#######
-    ###################################
 
-    ###################################
-    ##########undo#####################
-    ###################################
-    def undo(self):
-        snapshot = self._history.undo(self.snapshot())
-        if snapshot is None:
+    def undo(self) -> bool:
+        snap = self._history.undo(self.snapshot())
+        if snap is None:
             return False
-        self.restore_from_snapshot(snapshot)
+        self.restore_from_snapshot(snap)
         return True
-    ###################################
-    ##########end of undo############
-    ###################################
 
-    ###################################
-    ##########redo#####################
-    ###################################
-    def redo(self):
-        snapshot = self._history.redo(self.snapshot())
-        if snapshot is None:
+    def redo(self) -> bool:
+        snap = self._history.redo(self.snapshot())
+        if snap is None:
             return False
-        self.restore_from_snapshot(snapshot)
+        self.restore_from_snapshot(snap)
         return True
-    ###################################
-    ##########end of redo############
-    ###################################
 
-    ###################################
-    ##########reset_to_initial#########
-    ###################################
-    def reset_to_initial(self):
-        snapshot = self._history.reset_to_initial(self.snapshot())
-        if snapshot is None:
+    def reset_to_initial(self) -> bool:
+        snap = self._history.reset_to_initial(self.snapshot())
+        if snap is None:
             return False
-        self.restore_from_snapshot(snapshot)
+        self.restore_from_snapshot(snap)
         return True
-    ###################################
-    ##########end of reset_to_initial##
-    ###################################
 
-    ###################################
-    ##########can_undo##################
-    ###################################
-    def can_undo(self):
+    def can_undo(self) -> bool:
         return self._history.can_undo()
-    ###################################
-    ##########end of can_undo########
-    ###################################
 
-    ###################################
-    ##########can_redo##################
-    ###################################
-    def can_redo(self):
+    def can_redo(self) -> bool:
         return self._history.can_redo()
-    ###################################
-    ##########end of can_redo########
-    ###################################
 
-    ###################################
-    ##########load_from_json###########
-    ###################################
-    def load_from_json(self, json_manager):
-        self._json.load_from_json(json_manager)
+    def snapshot(self) -> dict:
+        return {
+            "nodes": [n.to_dict() for n in self.nodes],
+            "lines": [ln.to_dict() for ln in self.lines],
+            "endpoints": dict(self.phase_endpoints),
+        }
+
+    def restore_from_snapshot(self, snapshot: dict):
+        if not snapshot:
+            return
+        self.nodes = []
+        for entry in snapshot.get("nodes", []):
+            try:
+                self.nodes.append(ConnectionNode.from_dict(entry))
+            except (ValueError, TypeError):
+                continue
+
+        self.lines = []
+        for entry in snapshot.get("lines", []):
+            try:
+                self.lines.append(WireLine.from_dict(entry))
+            except (ValueError, TypeError):
+                continue
+
+        self.phase_endpoints = dict(snapshot.get("endpoints", {}))
+        self._apply_endpoint_flags()
+        self.selection.clear_all()
         self._reinit()
-    ###################################
-    ##########end of load_from_json###
-    ###################################
 
-    ###################################
-    ##########save_to_json#############
-    ###################################
-    def save_to_json(self, json_manager):
-        self._json.save_to_json(json_manager)
-    ###################################
-    ##########end of save_to_json#####
-    ###################################
+    def _apply_endpoint_flags(self):
+        r_id = self.phase_endpoints.get("R")
+        u_id = self.phase_endpoints.get("U")
+        for n in self.nodes:
+            n.is_phase_start = r_id == n.node_id
+            n.is_phase_end = u_id == n.node_id
 
-    ###################################
-    ##########clear_for_new_project####
-    ###################################
+    def _reinit(self):
+        self.graph = ConnectionGraph(self.nodes, self.lines)
+        self._ops = Operations(self.graph)
+        self._hit = HitTester(self.graph)
+
     def clear_for_new_project(self):
-        self.wire_points = []
-        self.junctions = []
+        self.nodes = []
         self.lines = []
         self.phase_endpoints = {}
         self.selection.clear_all()
         self._history.clear()
         self._reinit()
         self._last_error = None
-    ###################################
-    ##########end of clear_for_new_project
-    ###################################
 
-    ###################################
-    ##########snapshot#################
-    ###################################
-    def snapshot(self):
-        return {
-            'wires': [wire.to_dict() for wire in self.wire_points],
-            'junctions': [junction.to_dict() for junction in self.junctions],
-            'lines': [line.to_dict() for line in self.lines],
-            'endpoints': dict(self.phase_endpoints),
-        }
-    ###################################
-    ##########end of snapshot#########
-    ###################################
-
-    ###################################
-    ##########restore_from_snapshot####
-    ###################################
-    def restore_from_snapshot(self, snapshot):
-        if not snapshot:
+    def shift_all_y(self, delta_y: float):
+        if abs(delta_y) <= 1e-6:
             return
-        self.junctions = []
-        for entry in snapshot.get('junctions', []):
+        for n in self.nodes:
+            n.y = round(n.y + float(delta_y), 4)
+        self.graph.sync_line_coords()
+
+    # ------------------------------------------------------------------
+    # Clean v0.1.5 JSON Load / Save
+    # ------------------------------------------------------------------
+    def load_from_json(self, json_manager):
+        raw_sources = json_manager.get_last_wire_points() or []
+        saved_nodes_list = json_manager.get_last_nodes() or []
+        saved_source_ports = json_manager.get_last_source_ports() or {}
+        saved_lines_list = json_manager.get_last_lines() or []
+        self.phase_endpoints = dict(json_manager.get_last_phase_endpoints() or {})
+
+        self.nodes = []
+        seen_ids: Set[str] = set()
+
+        for entry in raw_sources:
+            if not isinstance(entry, dict):
+                continue
+            nid = str(entry.get("id", "")).strip()
+            if not nid or nid in seen_ids:
+                continue
+            seen_ids.add(nid)
+            sp_meta = saved_source_ports.get(nid, {}) if isinstance(saved_source_ports, dict) else {}
+            self.nodes.append(
+                ConnectionNode(
+                    node_id=nid,
+                    x=float(entry.get("x", 0.0)),
+                    y=float(entry.get("y", 0.0)),
+                    kind="source",
+                    pole_index=int(entry.get("pole", 0)),
+                    wire_type=str(entry.get("type", "")),
+                    label=str(entry.get("label", nid)),
+                    ports=sp_meta.get("ports") if isinstance(sp_meta, dict) else None,
+                    phase_group=sp_meta.get("phase_group") if isinstance(sp_meta, dict) else None,
+                )
+            )
+
+        for entry in saved_nodes_list:
+            if not isinstance(entry, dict):
+                continue
             try:
-                self.junctions.append(Junction.from_dict(entry))
+                node = ConnectionNode.from_dict(entry)
             except (ValueError, TypeError):
                 continue
+            if node.kind == "source" or node.node_id in seen_ids:
+                continue
+            seen_ids.add(node.node_id)
+            self.nodes.append(node)
+
         self.lines = []
-        for entry in snapshot.get('lines', []):
+        for entry in saved_lines_list:
+            if not isinstance(entry, dict):
+                continue
             try:
-                self.lines.append(LineSegment.from_dict(entry))
+                self.lines.append(WireLine.from_dict(entry))
             except (ValueError, TypeError):
                 continue
-        self.phase_endpoints = dict(snapshot.get('endpoints', {}))
-        wire_map = {
-            w.get('id'): w for w in snapshot.get('wires', [])
-            if isinstance(w, dict)
-        }
-        for wp in self.wire_points:
-            if wp.wire_id in wire_map:
-                wp.phase_group = wire_map[wp.wire_id].get('phase_group')
-            wp.is_phase_start = (self.phase_endpoints.get('R') == wp.wire_id)
-            wp.is_phase_end = (self.phase_endpoints.get('U') == wp.wire_id)
-        for j in self.junctions:
-            j.is_phase_start = (self.phase_endpoints.get('R') == j.junction_id)
-            j.is_phase_end = (self.phase_endpoints.get('U') == j.junction_id)
-        self.selection.clear_all()
+
+        self._apply_endpoint_flags()
         self._reinit()
-    ###################################
-    ##########end of restore_from_snapshot
-    ###################################
+        self.graph.cleanup_nodes(self.phase_endpoints)
 
-    ###################################
-    ##########_reinit##################
-    ###################################
-    def _reinit(self):
-        self._topo = Topology(self.wire_points, self.junctions, self.lines)
-        self._ops = Operations(self.wire_points, self.junctions, self.lines)
-        self._hit = HitTester(self.wire_points, self.junctions, self.lines)
-        self._group = GroupOps(self.wire_points, self.junctions,
-                                self.lines, self._topo)
-    ###################################
-    ##########end of _reinit##########
-    ###################################
+    def save_to_json(self, json_manager):
+        user_nodes = [n.to_dict() for n in self.nodes if n.kind == "node"]
+        source_ports = {
+            n.node_id: {
+                "ports": dict(n.ports),
+                "phase_group": n.phase_group,
+            }
+            for n in self.nodes
+            if n.kind == "source"
+        }
+        lines_data = [ln.to_dict() for ln in self.lines]
 
-    ###################################
-    ##########handle_touch_down_world##
-    ###################################
-    def handle_touch_down_world(self, world_x, world_y,
-                                  scale, cell_size_px=10.0):
+        json_manager.set_last_nodes(user_nodes)
+        json_manager.set_last_source_ports(source_ports)
+        json_manager.set_last_lines(lines_data)
+        json_manager.set_last_phase_endpoints(dict(self.phase_endpoints))
+
+        json_manager.update_project_field("nodes", user_nodes)
+        json_manager.update_project_field("source_ports", source_ports)
+        json_manager.update_project_field("lines", lines_data)
+        json_manager.update_project_field("phase_endpoints", dict(self.phase_endpoints))
+
+    # ------------------------------------------------------------------
+    # Hit Testing & Selection / Delete
+    # ------------------------------------------------------------------
+    def handle_touch_down_world(self, world_x: float, world_y: float, scale: float, cell_size_px: float = 10.0):
         if not self.active:
             return None
         tolerance = compute_tolerance(scale, cell_size_px)
         return self._hit.hit_any(world_x, world_y, tolerance)
-    ###################################
-    ##########end of handle_touch_down_world
-    ###################################
 
-    ###################################
-    ##########apply_hit################
-    ###################################
-    def apply_hit(self, hit):
+    def apply_hit(self, hit) -> bool:
         if hit is None:
             return False
         kind, obj = hit
@@ -458,105 +419,101 @@ class ConnectionLayer:
         if self.delete_mode:
             return self._apply_delete_hit(kind, obj)
 
-        if kind == 'wire':
-            changed = self.selection.toggle_wire(obj.wire_id)
+        if kind == "node":
+            changed = self.selection.toggle_node(obj.node_id)
             obj.selected = changed
+            attached = self.graph.lines_at_node(obj)
             if changed:
-                attached = self._hit.lines_touching_point(obj.x, obj.y)
                 if len(attached) == 1:
                     self.selection.add_line(attached[0].line_id)
                     attached[0].selected = True
             else:
-                for line in self._hit.lines_touching_point(obj.x, obj.y):
-                    self.selection.line_ids.discard(line.line_id)
-                    line.selected = False
+                for ln in attached:
+                    self.selection.line_ids.discard(ln.line_id)
+                    ln.selected = False
             return True
 
-        if kind == 'junction':
-            changed = self.selection.toggle_junction(obj.junction_id)
-            obj.selected = changed
-            if changed:
-                attached = self._hit.lines_touching_point(obj.x, obj.y)
-                if len(attached) == 1:
-                    self.selection.add_line(attached[0].line_id)
-                    attached[0].selected = True
-            else:
-                for line in self._hit.lines_touching_point(obj.x, obj.y):
-                    self.selection.line_ids.discard(line.line_id)
-                    line.selected = False
-            return True
-
-        if kind == 'line':
+        if kind == "line":
             changed = self.selection.toggle_line(obj.line_id)
             obj.selected = changed
             return True
-        return False
-    ###################################
-    ##########end of apply_hit#######
-    ###################################
 
-    ###################################
-    ##########_apply_delete_hit########
-    ###################################
-    def _apply_delete_hit(self, kind, obj):
-        if kind == 'wire':
-            self._last_error = ERROR_WIRE_POINT_NOT_DELETABLE
-            return False
-        if kind == 'junction':
+        return False
+
+    def _apply_delete_hit(self, kind: str, obj) -> bool:
+        if kind == "node":
+            if obj.kind == "source":
+                self._last_error = ERROR_WIRE_POINT_NOT_DELETABLE
+                return False
             self._last_error = ERROR_CANNOT_DELETE_JUNCTION
             return False
-        if kind == 'line':
+
+        if kind == "line":
             lid = obj.line_id
             if lid in self.selection.pending_delete_ids:
                 before = self.snapshot()
                 if obj.phase_group:
-                    self._group.clear_group(obj.phase_group)
-                self.lines.remove(obj)
+                    self.graph.clear_entire_group(obj.phase_group, self.phase_endpoints)
+                    self._apply_endpoint_flags()
+                self.graph.remove_line(lid)
                 self.selection.pending_delete_ids.discard(lid)
                 self.selection.line_ids.discard(lid)
-                self._topo.cleanup_invalid_junctions()
-                self._remove_orphan_junctions()
+                self.graph.cleanup_nodes(self.phase_endpoints)
                 self._push_undo(before)
             else:
                 self.selection.pending_delete_ids.add(lid)
             return True
         return False
-    ###################################
-    ##########end of _apply_delete_hit
-    ###################################
 
-    ###################################
-    ##########_remove_orphan_junctions
-    ###################################
-    def _remove_orphan_junctions(self):
-        to_remove = []
-        for junction in self.junctions:
-            if self._topo.junction_has_wire(junction):
-                continue
-            if not self._hit.lines_touching_point(junction.x, junction.y):
-                to_remove.append(junction)
-        for junction in to_remove:
-            if junction in self.junctions:
-                self.junctions.remove(junction)
-                self.selection.junction_ids.discard(junction.junction_id)
-                self.selection.pending_delete_ids.discard(
-                    junction.junction_id
-                )
-    ###################################
-    ##########end of _remove_orphan_junctions
-    ###################################
+    def toggle_select_all(self):
+        if self.selection.has_any():
+            self.clear_selection()
+            return
+        for n in self.nodes:
+            self.selection.add_node(n.node_id)
+            n.selected = True
+        for ln in self.lines:
+            self.selection.add_line(ln.line_id)
+            ln.selected = True
 
-    ###################################
-    ##########pull_selected############
-    ###################################
-    def pull_selected(self, step=1):
+    def mark_all_selected_as_delete(self):
+        for ln in self.lines:
+            if ln.line_id in self.selection.line_ids:
+                self.selection.pending_delete_ids.add(ln.line_id)
+
+    def any_pending_delete(self) -> bool:
+        return len(self.selection.pending_delete_ids) > 0
+
+    def delete_all_pending(self):
+        before = self.snapshot()
+        groups_to_clear = {
+            ln.phase_group
+            for ln in self.lines
+            if ln.line_id in self.selection.pending_delete_ids and ln.phase_group
+        }
+        for grp in groups_to_clear:
+            self.graph.clear_entire_group(grp, self.phase_endpoints)
+        self._apply_endpoint_flags()
+
+        for lid in list(self.selection.pending_delete_ids):
+            self.graph.remove_line(lid)
+            self.selection.line_ids.discard(lid)
+            self.selection.pending_delete_ids.discard(lid)
+
+        self.graph.cleanup_nodes(self.phase_endpoints)
+        self.clear_selection()
+        self._push_undo(before)
+
+    # ------------------------------------------------------------------
+    # Graph Mutations
+    # ------------------------------------------------------------------
+    def pull_selected(self, step: int = 1):
         self._last_error = None
         before = self.snapshot()
         result = self._ops.pull_selected(
-            self.selection.wire_ids,
-            self.selection.junction_ids,
+            self.selection.node_ids,
             self.selection.line_ids,
-            step
+            step,
         )
         if result is False:
             self._last_error = self._ops.get_last_error() or "Cannot pull"
@@ -564,371 +521,160 @@ class ConnectionLayer:
         if result is True:
             self._push_undo(before)
         return result
-    ###################################
-    ##########end of pull_selected###
-    ###################################
 
-    ###################################
-    ##########apply_conflict_resolution
-    ###################################
-    def apply_conflict_resolution(self, conflict, action):
-        before = self.snapshot()
-        result = self._ops.apply_conflict_resolution(conflict, action)
-        self._topo.cleanup_invalid_junctions()
-        self._inherit_groups_after_split()
-        self._push_undo(before)
-        return result
-    ###################################
-    ##########end of apply_conflict_resolution
-    ###################################
-
-    ###################################
-    ##########shrink_selected_lines####
-    ###################################
-    def shrink_selected_lines(self, step=1):
-        before = self.snapshot()
-        ok = self._ops.shrink_selected_lines(
-            self.selection.pending_delete_ids, step
-        )
-        self._push_undo(before)
-        return ok
-    ###################################
-    ##########end of shrink_selected_lines
-    ###################################
-
-    ###################################
-    ##########connect_selected#########
-    ###################################
-    def connect_selected(self):
+    def apply_conflict_resolution(self, conflict: ConflictInfo, action: str) -> bool:
         self._last_error = None
         before = self.snapshot()
-        result = self._ops.connect_selected(self.selection.line_ids)
-        if result is False:
-            self._last_error = self._ops.get_last_error()
-            return result
-        self._inherit_groups_after_split()
-        self._push_undo(before)
-        return result
-    ###################################
-    ##########end of connect_selected
-    ###################################
-
-    ###################################
-    ##########apply_crossing###########
-    ###################################
-    def apply_crossing(self):
-        before = self.snapshot()
-        self._reinit()
-        result = self._ops.apply_crossing(self.selection.line_ids)
-        self._topo.cleanup_invalid_junctions()
-        self._inherit_groups_after_split()
-        self._push_undo(before)
-        return result
-    ###################################
-    ##########end of apply_crossing###
-    ###################################
-
-    ###################################
-    ##########_inherit_groups_after_split
-    ###################################
-    def _inherit_groups_after_split(self):
-        for line in self.lines:
-            if line.phase_group is not None:
-                continue
-            try:
-                self._group.inherit_group_for_new_line(line)
-            except Exception:
-                pass
-    ###################################
-    ##########end of _inherit_groups_after_split
-    ###################################
-
-    ###################################
-    ##########toggle_select_all########
-    ###################################
-    def toggle_select_all(self):
-        if self.selection.has_any():
-            self.clear_selection()
+        ok = self._ops.apply_conflict_resolution(conflict, action, self.phase_endpoints)
+        if ok:
+            self._apply_endpoint_flags()
+            self._push_undo(before)
         else:
-            for wire in self.wire_points:
-                self.selection.add_wire(wire.wire_id)
-                wire.selected = True
-            for junction in self.junctions:
-                if self._topo.junction_has_wire(junction):
-                    continue
-                self.selection.add_junction(junction.junction_id)
-                junction.selected = True
-            for line in self.lines:
-                self.selection.add_line(line.line_id)
-                line.selected = True
-    ###################################
-    ##########end of toggle_select_all
-    ###################################
+            self._last_error = self._ops.get_last_error()
+        return ok
 
-    ###################################
-    ##########mark_all_selected_as_delete
-    ###################################
-    def mark_all_selected_as_delete(self):
-        for line in self.lines:
-            if line.line_id in self.selection.line_ids:
-                self.selection.pending_delete_ids.add(line.line_id)
-    ###################################
-    ##########end of mark_all_selected_as_delete
-    ###################################
-
-    ###################################
-    ##########any_pending_delete#######
-    ###################################
-    def any_pending_delete(self):
-        return len(self.selection.pending_delete_ids) > 0
-    ###################################
-    ##########end of any_pending_delete
-    ###################################
-
-    ###################################
-    ##########delete_all_pending#######
-    ###################################
-    def delete_all_pending(self):
+    def shrink_selected_lines(self, step: int = 1) -> bool:
+        self._last_error = None
         before = self.snapshot()
-        groups_to_clear = {
-            line.phase_group for line in self.lines
-            if line.line_id in self.selection.pending_delete_ids and line.phase_group
-        }
-        for group in groups_to_clear:
-            self._group.clear_group(group)
-        to_remove = [line for line in self.lines
-                     if line.line_id in self.selection.pending_delete_ids]
-        for line in to_remove:
-            self.lines.remove(line)
-            self.selection.line_ids.discard(line.line_id)
-            self.selection.pending_delete_ids.discard(line.line_id)
+        ok = self._ops.shrink_selected_lines(self.selection.pending_delete_ids, step)
+        if ok:
+            self._push_undo(before)
+        return ok
 
-        for wire in self.wire_points:
-            self.selection.pending_delete_ids.discard(wire.wire_id)
-
-        self._topo.cleanup_invalid_junctions()
-        self._remove_orphan_junctions()
-        self.clear_selection()
+    def connect_selected(self) -> bool:
+        self._last_error = None
+        before = self.snapshot()
+        ok = self._ops.connect_selected(self.selection.line_ids)
+        if not ok:
+            self._last_error = self._ops.get_last_error()
+            return False
         self._push_undo(before)
-    ###################################
-    ##########end of delete_all_pending
-    ###################################
+        return True
 
-    ###################################
-    ##########move_point###############
-    ###################################
-    def move_point(self, target, new_x, new_y):
-        if isinstance(target, WirePoint):
-            self._last_error = "Main wire points cannot be moved"
+    def apply_crossing(self) -> bool:
+        self._last_error = None
+        before = self.snapshot()
+        ok = self._ops.apply_crossing(self.selection.line_ids)
+        if not ok:
+            self._last_error = self._ops.get_last_error()
+            return False
+        self._push_undo(before)
+        return True
+
+    def move_point(self, target: ConnectionNode, new_x: float, new_y: float) -> bool:
+        self._last_error = None
+        if not isinstance(target, ConnectionNode) or not target.is_movable:
+            self._last_error = ERROR_WIRE_POINT_NOT_MOVABLE
             return False
         before = self.snapshot()
         ok = self._ops.move_point(target, new_x, new_y)
-        self._reinit()
         if ok:
             self._push_undo(before)
         else:
             self._last_error = self._ops.get_last_error()
         return ok
-    ###################################
-    ##########end of move_point#######
-    ###################################
 
-    ###################################
-    ##########draw_pencil_line#########
-    ###################################
-    def draw_pencil_line(self, x1, y1, x2, y2):
+    def draw_pencil_line(self, x1: float, y1: float, x2: float, y2: float):
+        self._last_error = None
         before = self.snapshot()
-        self._reinit()
         result = self._ops.draw_pencil_line(x1, y1, x2, y2)
         if result is None:
-            err = self._ops.get_last_error()
-            self._last_error = err if err else (
+            self._last_error = self._ops.get_last_error() or (
                 "A drawn line must connect to an existing point or line"
             )
-        self._reinit()
-        if result is not None:
-            self._push_undo(before)
+            return None
+        if isinstance(result, list):
+            return result
+        self._push_undo(before)
         return result
-    ###################################
-    ##########end of draw_pencil_line
-    ###################################
 
-    ###################################
-    ##########apply_box_select#########
-    ###################################
-    def apply_box_select(self, x1, y1, x2, y2):
-        if x2 >= x1:
-            mode = 'contain'
-        else:
-            mode = 'intersect'
+    def apply_box_select(self, x1: float, y1: float, x2: float, y2: float):
+        mode = "contain" if x2 >= x1 else "intersect"
+        node_ids, line_ids = box_select(self.graph, x1, y1, x2, y2, mode)
+        for n in self.nodes:
+            if n.node_id in node_ids:
+                self.selection.add_node(n.node_id)
+                n.selected = True
+        for ln in self.lines:
+            if ln.line_id in line_ids:
+                self.selection.add_line(ln.line_id)
+                ln.selected = True
 
-        wire_ids, junction_ids, line_ids = box_select(
-            self.wire_points, self.junctions, self.lines,
-            x1, y1, x2, y2, mode
-        )
+    # ------------------------------------------------------------------
+    # R / U Phase Groups & Endpoints
+    # ------------------------------------------------------------------
+    def _get_seed_from_selection(self) -> Tuple[Optional[str], Optional[str]]:
+        for ln in self.lines:
+            if ln.line_id in self.selection.line_ids:
+                return None, ln.line_id
+        for n in self.nodes:
+            if n.node_id in self.selection.node_ids:
+                return n.node_id, None
+        return None, None
 
-        for wire in self.wire_points:
-            if wire.wire_id in wire_ids:
-                self.selection.add_wire(wire.wire_id)
-                wire.selected = True
-        for junction in self.junctions:
-            if junction.junction_id in junction_ids:
-                self.selection.add_junction(junction.junction_id)
-                junction.selected = True
-        for line in self.lines:
-            if line.line_id in line_ids:
-                self.selection.add_line(line.line_id)
-                line.selected = True
-    ###################################
-    ##########end of apply_box_select
-    ###################################
+    def set_group_R(self) -> bool:
+        return self._set_group("R")
 
-    ###################################
-    ##########set_group_R##############
-    ###################################
-    def set_group_R(self):
+    def set_group_U(self) -> bool:
+        return self._set_group("U")
+
+    def _set_group(self, group: str) -> bool:
         self._last_error = None
         before = self.snapshot()
-        self._reinit()
-
-        seed = self._get_seed_from_selection()
-        if seed is None:
+        seed_nid, seed_lid = self._get_seed_from_selection()
+        if seed_nid is None and seed_lid is None:
             self._last_error = "Select a line or point first"
             return False
-
-        result = self._group.assign_group_from_seed(seed, 'R')
-        if result == 'CONFLICT':
+        res = self.graph.assign_group_to_net(seed_nid, seed_lid, group)
+        if res == "CONFLICT":
             self._last_error = ERROR_SHORT_CIRCUIT
             return False
-        if result is False:
+        if res != "OK":
             self._last_error = "Invalid seed"
             return False
-
         self.clear_selection()
         self._push_undo(before)
         return True
-    ###################################
-    ##########end of set_group_R#####
-    ###################################
 
-    ###################################
-    ##########set_group_U##############
-    ###################################
-    def set_group_U(self):
+    def clear_group_from_selection(self, group: str) -> bool:
         self._last_error = None
-        before = self.snapshot()
-        self._reinit()
-
-        seed = self._get_seed_from_selection()
-        if seed is None:
-            self._last_error = "Select a line or point first"
-            return False
-
-        result = self._group.assign_group_from_seed(seed, 'U')
-        if result == 'CONFLICT':
-            self._last_error = ERROR_SHORT_CIRCUIT
-            return False
-        if result is False:
-            self._last_error = "Invalid seed"
-            return False
-
-        self.clear_selection()
-        self._push_undo(before)
-        return True
-    ###################################
-    ##########end of set_group_U#####
-    ###################################
-
-    ###################################
-    ##########clear_group_from_selection
-    ###################################
-    def clear_group_from_selection(self, group):
-        self._last_error = None
-        before = self.snapshot()
-        self._reinit()
-
         if not self.selection.has_any():
             self._last_error = "Select line or point first"
             return False
-
-        result = self._group.clear_group_from_selection(
-            self.selection, group
+        before = self.snapshot()
+        changed = self.graph.clear_group_from_net(
+            self.selection.node_ids,
+            self.selection.line_ids,
+            group,
+            self.phase_endpoints,
         )
-        if result:
+        if changed:
+            self._apply_endpoint_flags()
             self.clear_selection()
             self._push_undo(before)
-        return result
-    ###################################
-    ##########end of clear_group_from_selection
-    ###################################
+        return changed
 
-    ###################################
-    ##########_get_seed_from_selection
-    ###################################
-    def _get_seed_from_selection(self):
-        for line in self.lines:
-            if line.line_id in self.selection.line_ids:
-                return line
-        for junction in self.junctions:
-            if junction.junction_id in self.selection.junction_ids:
-                return junction
-        for wire in self.wire_points:
-            if wire.wire_id in self.selection.wire_ids:
-                return wire
-        return None
-    ###################################
-    ##########end of _get_seed_from_selection
-    ###################################
-
-    ###################################
-    ##########set_group_label##########
-    ###################################
-    def set_group_label(self, group):
+    def set_group_label(self, group: str) -> bool:
         target = None
-        for wire in self.wire_points:
-            if wire.wire_id in self.selection.wire_ids:
-                target = wire
+        for n in self.nodes:
+            if n.node_id in self.selection.node_ids:
+                target = n
                 break
-        if target is None:
-            for junction in self.junctions:
-                if junction.junction_id in self.selection.junction_ids:
-                    target = junction
-                    break
-
         if target is None:
             self._last_error = "Select a junction or wire point"
             return False
-
         if target.phase_group != group:
             self._last_error = "This point is not in group " + group
             return False
-
         before = self.snapshot()
-        tid = (target.wire_id if hasattr(target, 'wire_id')
-               else target.junction_id)
-        self.phase_endpoints[group] = tid
-        for wp in self.wire_points:
-            if group == 'R':
-                wp.is_phase_start = (wp.wire_id == tid)
-            else:
-                wp.is_phase_end = (wp.wire_id == tid)
-        for j in self.junctions:
-            if group == 'R':
-                j.is_phase_start = (j.junction_id == tid)
-            else:
-                j.is_phase_end = (j.junction_id == tid)
+        self.phase_endpoints[group] = target.node_id
+        self._apply_endpoint_flags()
         self.clear_selection()
         self._push_undo(before)
         return True
-    ###################################
-    ##########end of set_group_label##
-    ###################################
 
-    ###################################
-    ##########draw_static##############
-    ###################################
+    # ------------------------------------------------------------------
+    # Render
+    # ------------------------------------------------------------------
     def draw_static(self, backend):
         self.renderer.draw_static(backend, active=self.active)
-    ###################################
-    ##########end of draw_static######
-    ###################################

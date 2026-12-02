@@ -2,12 +2,12 @@
 ================================================================================
 File: version.py
 Purpose: Central version information.
-Version: 0.1.3
+Version: 0.1.5
 ================================================================================
 """
 
-__version__ = "0.1.3"
-__release_date__ = "2026-11-06"
+__version__ = "0.1.5"
+__release_date__ = "2026-11-30"
 __app_name__ = "Motor Winding Diagram"
 __author__ = "Zarin Tile Factory"
 __developer_senior__ = "Eng. Moteshare"

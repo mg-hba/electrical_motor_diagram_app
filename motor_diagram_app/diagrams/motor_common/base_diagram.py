@@ -12,8 +12,8 @@ from kivy.graphics import (
     StencilPush, StencilUse, StencilUnUse, StencilPop,
 )
 
-from managers.json_manager import json_manager
-from managers.debug_logger import debug_logger
+from services.debug_logger import debug_logger
+from services.json_manager import json_manager
 from diagrams.base.diagram_base import (
     DiagramBase, get_speed, get_paper_dimensions, mm_to_px,
 )
@@ -340,7 +340,7 @@ class BaseMotorDiagram(DiagramBase):
 
         with self.canvas:
             StencilPush()
-            Rectangle(pos=self.pos, size=self.size)
+            self._stencil_rect = Rectangle(pos=self.pos, size=self.size)
             StencilUse()
             for group in self.layers.all():
                 self.canvas.add(group)
@@ -385,14 +385,14 @@ class BaseMotorDiagram(DiagramBase):
     def get_viewport_world(self):
         from kivy.core.window import Window
 
-        if self.width > 120 and self.height > 120:
+        if self.width > 20 and self.height > 20:
             try:
-                wx1, wy1 = self.to_window(0, 0)
-                wx2, wy2 = self.to_window(self.width, self.height)
+                wx1, wy1 = self.to_window(self.x, self.y)
+                wx2, wy2 = self.to_window(self.right, self.top)
             except Exception:
-                wx1, wy1, wx2, wy2 = 0, 0, Window.width, Window.height
+                wx1, wy1, wx2, wy2 = float(self.x), float(self.y), float(self.right), float(self.top)
         else:
-            wx1, wy1, wx2, wy2 = 0, 0, Window.width, Window.height
+            wx1, wy1, wx2, wy2 = 0.0, 0.0, float(Window.width), float(Window.height)
 
         wx1, wx2 = min(wx1, wx2), max(wx1, wx2)
         wy1, wy2 = min(wy1, wy2), max(wy1, wy2)

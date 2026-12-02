@@ -7,7 +7,7 @@ Version: 0.1.1
 """
 
 from backends.base import RenderBackend
-from exporters.vector_exporter import VectorExporter
+from services.exporters.vector_exporter import VectorExporter
 
 
 class VectorBackend(RenderBackend):

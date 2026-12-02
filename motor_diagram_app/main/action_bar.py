@@ -2,18 +2,19 @@ from kivy.app import App
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.scrollview import ScrollView
+from kivy.uix.stacklayout import StackLayout
 
 from ui.button_manager import button_manager
 
 
 class ActionBarSection(BoxLayout):
-    """Top action bar inside MainForm managing quick actions and minimized child forms."""
+    """Action bar inside MainForm with automatic line-wrapping for actions and minimized docks."""
 
     def __init__(self, workspace, parent_form, app=None, **kwargs):
         super().__init__(
-            orientation="horizontal",
-            spacing=dp(4),
-            padding=[dp(4), dp(2), dp(4), dp(2)],
+            orientation="vertical",
+            spacing=0,
+            padding=[0, 0, 0, 0],
             size_hint=(1, 1),
             **kwargs,
         )
@@ -24,20 +25,34 @@ class ActionBarSection(BoxLayout):
         self._dock_buttons = {}
         self._action_buttons = []
 
+        self._scroll = ScrollView(
+            size_hint=(1, 1),
+            do_scroll_x=False,
+            do_scroll_y=True,
+        )
+        self._flow = StackLayout(
+            orientation="lr-tb",
+            size_hint=(1, None),
+            spacing=[dp(4), dp(3)],
+            padding=[dp(4), dp(3), dp(4), dp(3)],
+        )
+        self._flow.bind(minimum_height=self._flow.setter("height"))
+        self._scroll.add_widget(self._flow)
+        self.add_widget(self._scroll)
+
         self.btn_draw = button_manager.create_icon_text_button(
             text="Draw",
             icon_name="draw",
             on_press=lambda b: self._on_draw(b),
             name="action_btn_draw",
             style="primary",
-            height=30,
+            height=28,
             width=74,
             icon_size=15,
             font_size="11sp",
             scope="main_action_bar",
         )
         self.btn_draw.size_hint = (None, None)
-        self.btn_draw.pos_hint = {"center_y": 0.5}
 
         self.btn_reset = button_manager.create_icon_text_button(
             text="Reset",
@@ -45,14 +60,13 @@ class ActionBarSection(BoxLayout):
             on_press=lambda b: self._on_reset(b),
             name="action_btn_reset",
             style="warning",
-            height=30,
+            height=28,
             width=74,
             icon_size=15,
             font_size="11sp",
             scope="main_action_bar",
         )
         self.btn_reset.size_hint = (None, None)
-        self.btn_reset.pos_hint = {"center_y": 0.5}
 
         self.btn_rotate = button_manager.create_icon_text_button(
             text="Rotate",
@@ -60,14 +74,13 @@ class ActionBarSection(BoxLayout):
             on_press=lambda b: self._on_rotate(b),
             name="action_btn_rotate",
             style="neutral",
-            height=30,
+            height=28,
             width=78,
             icon_size=15,
             font_size="11sp",
             scope="main_action_bar",
         )
         self.btn_rotate.size_hint = (None, None)
-        self.btn_rotate.pos_hint = {"center_y": 0.5}
 
         self.btn_project = button_manager.create_icon_text_button(
             text="Project",
@@ -75,14 +88,13 @@ class ActionBarSection(BoxLayout):
             on_press=lambda _b: self._on_project(),
             name="action_btn_project",
             style="success",
-            height=30,
+            height=28,
             width=82,
             icon_size=15,
             font_size="11sp",
             scope="main_action_bar",
         )
         self.btn_project.size_hint = (None, None)
-        self.btn_project.pos_hint = {"center_y": 0.5}
 
         self._action_buttons = [
             self.btn_draw,
@@ -91,22 +103,7 @@ class ActionBarSection(BoxLayout):
             self.btn_project,
         ]
         for btn in self._action_buttons:
-            self.add_widget(btn)
-
-        self._dock_scroll = ScrollView(
-            size_hint=(1, 1),
-            do_scroll_x=True,
-            do_scroll_y=False,
-        )
-        self._dock_row = BoxLayout(
-            orientation="horizontal",
-            size_hint=(None, 1),
-            spacing=dp(4),
-            padding=[dp(2), 0, 0, 0],
-        )
-        self._dock_row.bind(minimum_width=self._dock_row.setter("width"))
-        self._dock_scroll.add_widget(self._dock_row)
-        self.add_widget(self._dock_scroll)
+            self._flow.add_widget(btn)
 
     def _get_app(self):
         return self.app or App.get_running_app()
@@ -114,26 +111,26 @@ class ActionBarSection(BoxLayout):
     def _on_draw(self, btn):
         app = self._get_app()
         if app is not None:
-            from app.app_actions import handle_draw
-            handle_draw(app, btn)
+            from services.diagram_service import draw_project_diagram
+            draw_project_diagram(app, btn)
 
     def _on_reset(self, btn):
         app = self._get_app()
         if app is not None:
-            from app.app_actions import handle_reset
-            handle_reset(app, btn)
+            from services.diagram_service import reset_diagram
+            reset_diagram(app, btn)
 
     def _on_rotate(self, btn):
         app = self._get_app()
         if app is not None:
-            from app.app_actions import handle_rotate
-            handle_rotate(app, btn)
+            from services.diagram_service import rotate_diagram
+            rotate_diagram(app, btn)
 
     def _on_project(self):
         app = self._get_app()
         if app is not None:
-            from app.app_menu import open_project_setup
-            open_project_setup(app)
+            from forms.form_launcher import open_project_wizard
+            open_project_wizard(app)
 
     def set_actions_enabled(self, enabled: bool):
         for btn in self._action_buttons:
@@ -150,18 +147,23 @@ class ActionBarSection(BoxLayout):
                     on_press=lambda _b, target_id=fid: self._restore_form(target_id),
                     name=f"dock_btn_{fid}",
                     style="warning",
-                    height=26,
-                    width=96,
+                    height=28,
+                    width=100,
                     icon_size=14,
                     font_size="10sp",
                     scope="main_action_dock",
                 )
                 btn.size_hint = (None, None)
-                btn.pos_hint = {"center_y": 0.5}
                 self._dock_buttons[fid] = btn
-                self._dock_row.add_widget(btn)
+                self._flow.add_widget(btn)
+            self.set_dock_button_enabled(fid, not bool(getattr(form_window, "_locked_by_children", None)))
         else:
             self.remove_minimized_form_button(fid)
+
+    def set_dock_button_enabled(self, form_id, enabled: bool):
+        btn = self._dock_buttons.get(form_id)
+        if btn is not None:
+            btn.set_enabled(bool(enabled))
 
     def remove_minimized_form_button(self, form_id):
         self._minimized_forms.pop(form_id, None)
@@ -171,5 +173,5 @@ class ActionBarSection(BoxLayout):
 
     def _restore_form(self, form_id):
         win = self._minimized_forms.get(form_id)
-        if win is not None:
+        if win is not None and not getattr(win, "_locked_by_children", None):
             win.restore_form()

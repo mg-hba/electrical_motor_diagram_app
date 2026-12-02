@@ -10,7 +10,7 @@ from datetime import datetime
 from kivy.core.window import Window
 from kivy.uix.label import Label
 
-from managers.json_manager import json_manager
+from services.json_manager import json_manager
 from diagrams.base.diagram_base import get_speed
 from core.rendering.canvas_backend import CanvasBackend
 
@@ -280,9 +280,14 @@ def update_table_labels(diagram):
     xl, yt = diagram.world_to_screen(geom['left'], geom['top'])
     xr, yb = diagram.world_to_screen(geom['right'], geom['bottom'])
 
-    win_w = max(Window.width, diagram.width)
-    win_h = max(Window.height, diagram.height)
-    if xr < -100 or xl > win_w + 100 or yt < -100 or yb > win_h + 100:
+    if diagram.width > 20 and diagram.height > 20:
+        vx1, vy1 = float(diagram.x), float(diagram.y)
+        vx2, vy2 = float(diagram.right), float(diagram.top)
+    else:
+        vx1, vy1 = 0.0, 0.0
+        vx2, vy2 = float(Window.width), float(Window.height)
+
+    if xr < vx1 - 100 or xl > vx2 + 100 or yt < vy1 - 100 or yb > vy2 + 100:
         for label in diagram.TABLE_labels:
             if label.opacity != 0:
                 label.opacity = 0
@@ -300,7 +305,7 @@ def update_table_labels(diagram):
         px = xc - tw * 0.5
         py = yc - th * 0.5
 
-        if px + tw < -50 or px > win_w + 50 or py + th < -50 or py > win_h + 50:
+        if px + tw < vx1 - 50 or px > vx2 + 50 or py + th < vy1 - 50 or py > vy2 + 50:
             if label.opacity != 0:
                 label.opacity = 0
             continue

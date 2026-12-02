@@ -8,7 +8,7 @@ Version: 0.1.1
 
 from math import floor
 
-from core.connection.geometry import point_to_segment_distance
+from core.connection.models import point_to_segment_distance
 
 
 class SpatialHash:

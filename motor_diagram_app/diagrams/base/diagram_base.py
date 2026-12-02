@@ -23,7 +23,7 @@ from core.rendering.layer_stack import LayerStack
 from diagrams.base.layer_renderer import LayerRenderer
 from diagrams.base.touch_handler import TouchHandler
 from diagrams.base.zoom_controller import ZoomController
-from managers.json_manager import json_manager
+from services.json_manager import json_manager
 from utils.constants import DISPLAY_DPI, EXPORT_DPI, PAPER_SIZES_MM
 
 
@@ -91,6 +91,7 @@ class DiagramBase(Widget):
         self._resize_fit_event = None
         self._vector_backend = None
         self._last_viewport_size = (0.0, 0.0)
+        self._external_drag_active = False
 
         self._rebuild_grid_bounds()
 
@@ -154,6 +155,23 @@ class DiagramBase(Widget):
         self._rebuild_event = None
         self._rebuild_all()
 
+    def set_external_drag(self, active: bool):
+        active = bool(active)
+        if self._external_drag_active == active:
+            return
+        self._external_drag_active = active
+        if active:
+            if self._resize_fit_event is not None:
+                try:
+                    self._resize_fit_event.cancel()
+                except Exception:
+                    pass
+                self._resize_fit_event = None
+        else:
+            if self.width > 20 and self.height > 20:
+                self._last_viewport_size = (round(self.width, 1), round(self.height, 1))
+                self.auto_fit()
+
     def _on_bounds_changed(self, *_args):
         if hasattr(self, "bg_rect") and self.bg_rect is not None:
             self.bg_rect.size = self.size
@@ -161,6 +179,9 @@ class DiagramBase(Widget):
         if self._stencil_rect is not None:
             self._stencil_rect.pos = self.pos
             self._stencil_rect.size = self.size
+
+        if self._external_drag_active:
+            return
 
         if self.width > 20 and self.height > 20:
             cur = (round(self.width, 1), round(self.height, 1))
@@ -175,7 +196,7 @@ class DiagramBase(Widget):
 
     def _fit_after_resize(self):
         self._resize_fit_event = None
-        if self.width > 20 and self.height > 20:
+        if not self._external_drag_active and self.width > 20 and self.height > 20:
             self.auto_fit()
 
     def _layout_mm(self):

@@ -11,7 +11,7 @@ from utils.constants.colors import *
 from utils.constants.layout import *
 from utils.constants.patterns import *
 from utils.constants.connection import *
-from utils.constants.project_setup import *
+from utils.constants.form_fields import *
 from utils.constants.export import *
 
 

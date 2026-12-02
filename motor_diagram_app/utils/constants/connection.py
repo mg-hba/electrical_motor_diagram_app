@@ -12,7 +12,8 @@ SIZE_JUNCTION_WORLD = 0.20
 
 # ===== Line widths =====
 LINE_WIDTH_LINE_BASE = 3
-LINE_WIDTH_LINE_SELECTED = 4
+LINE_WIDTH_LINE_SELECTED = 6
+LINE_WIDTH_NET_HIGHLIGHT = 5.5
 LINE_WIDTH_NODE_CONNECTION = 3
 
 # ===== Touch tolerance =====
@@ -45,11 +46,15 @@ ERROR_OVERLAP = "Cannot draw on existing lines"
 ERROR_BLOCKED = "Path is blocked"
 ERROR_POINT_ON_LINE = "Cannot place point on existing line"
 ERROR_CANNOT_DELETE_JUNCTION = (
-    "Cannot delete junction - it connects multiple lines. "
+    "Cannot delete node - it connects multiple lines. "
     "Delete the lines instead."
 )
-ERROR_WIRE_POINT_NOT_DELETABLE = "Main wire points cannot be deleted"
-ERROR_WIRE_POINT_NOT_MOVABLE = "Main wire points cannot be moved"
+ERROR_WIRE_POINT_NOT_DELETABLE = "Base wire points cannot be deleted"
+ERROR_WIRE_POINT_NOT_MOVABLE = "Base wire points cannot be moved"
+ERROR_SOURCE_PORT_ONLY = (
+    "Base wire points only accept downward connections from their bottom port"
+)
+ERROR_PORT_OCCUPIED = "This node port is already connected to another line"
 ERROR_PENCIL_FLOATING = (
     "A drawn line must connect to an existing point or line "
     "at least at one end."
@@ -66,3 +71,6 @@ CONFLICT_MESSAGE = "What do you want to do?"
 CONFLICT_BTN_CONNECT = "Connect"
 CONFLICT_BTN_PASS_OVER = "Pass Over"
 CONFLICT_BTN_STOP_BEFORE = "Stop Before"
+CONFLICT_NODE_TITLE = "Node is in the path"
+CONFLICT_NODE_MESSAGE = "Connect to this node or delete the crossing wire?"
+CONFLICT_BTN_DELETE = "Delete"

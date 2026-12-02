@@ -1,13 +1,12 @@
-Project Structure - v0.1.3
+Project Structure - v0.1.5
 
-project/
-    main0.1.3.py
+motor_diagram_app/
+    main.py
     version.py
-    requirements.txt
     TODO.md
     README.md
     config.json
-    version_info.txt
+    forms_state.json
 
     assets/
         icons/
@@ -28,20 +27,71 @@ project/
         triangle.png
         concentric.png
 
-    app/                                  (NEW package)
+    app/                                  (application bootstrapper only)
         __init__.py
-        main_app.py                       (coordinator)
-        app_orientation.py
-        app_zoom.py
-        app_diagram_widget.py
-        app_main_ui.py
-        app_actions.py
-        app_menu.py
-        app_app_info.py
-        app_info_labels.py
-        app_edit_diagram.py
-        app_connection.py
-        app_connection_actions.py
+        main_app.py
+
+    services/                             (all platform & persistence services)
+        __init__.py
+        diagram_service.py
+        connection_service.py
+        edit_mode_service.py
+        mode_coordinator.py
+        status_service.py
+        draft_service.py
+        json_manager.py
+        docs_manager.py
+        debug_logger.py
+        exporters/
+            __init__.py
+            vector_exporter.py
+        importers/
+            __init__.py
+            base_importer.py
+            importer_registry.py
+            svg_importer.py
+            dxf_importer.py
+            pdf_importer.py
+            raster_importer.py
+
+    main/                                 (main 3-pane workspace)
+        __init__.py
+        main_form.py
+        action_bar.py
+        drow_bar.py
+        tool_bar.py
+        comment_bar.py
+        tool_tabs/
+            __init__.py
+            host.py
+            registry.py
+            action_dispatcher.py
+            zoom_tab.py
+            connection_tab.py
+            edit_tab.py
+
+    forms/                                (unified FormBuilder dialogs & forms)
+        __init__.py
+        form_launcher.py
+        project_wizard_form.py
+        wizard_steps.py
+        form_helpers.py
+        main_menu_form.py
+        toolbox_form.py
+        app_info_form.py
+        docs_viewer_form.py
+        changelog_viewer_form.py
+        motor_info_form.py
+        draw_style_form.py
+        coils_per_pole_form.py
+        comments_form.py
+        conflict_form.py
+        open_save_form.py
+        export_form.py
+        import_form.py
+        jm_setup_form.py
+        log_manager_form.py
+        coming_soon_form.py
 
     backends/
         __init__.py
@@ -53,28 +103,14 @@ project/
         __init__.py
         base_diagram_core.py
         view_transform.py
-        base_diagram/                     (NEW package)
-            __init__.py
-            base_diagram.py
-            diagram_cutting.py
-            diagram_edit_mode.py
-            diagram_labels.py
-            diagram_table.py
-            diagram_connection.py
-        connection/
+        connection/                       (6-module Port-Based Netlist Engine)
             __init__.py
             models.py
-            geometry.py
-            topology.py
-            topology_ops.py
-            conflict_ops.py
-            pencil_ops.py
+            graph.py
             operations.py
             selection.py
-            layer_history.py
-            layer_json.py
-            layer.py
             renderer.py
+            layer.py
         rendering/
             __init__.py
             layer_stack.py
@@ -90,6 +126,14 @@ project/
             touch_handler.py
             layer_renderer.py
             drawing_layer.py
+        motor_common/
+            __init__.py
+            base_diagram.py
+            diagram_cutting.py
+            diagram_edit_mode.py
+            diagram_labels.py
+            diagram_table.py
+            diagram_connection.py
         single_layer/
             __init__.py
             single_layer.py
@@ -104,70 +148,13 @@ project/
             concentric_pattern.py
             registry.py
 
-    importers/
-        __init__.py
-        base_importer.py
-        importer_registry.py
-        svg_importer.py
-        dxf_importer.py
-        pdf_importer.py
-        raster_importer.py
-
-    exporters/
-        __init__.py
-        vector_exporter.py
-        export_dialog.py
-
-    dialogs/
-        __init__.py
-        project_setup/                    (NEW package)
-            __init__.py
-            project_setup.py
-            setup_project_info.py
-            setup_motor_settings.py
-            setup_diagram_settings.py
-            setup_physical.py
-            setup_coil_specs.py
-            setup_paper.py
-            setup_actions.py
-            setup_wire_turns.py
-            setup_span_controls.py
-            setup_focus_chain.py
-            setup_project_data.py
-            setup_sections.py
-            setup_validation.py
-        open_save.py
-        file_browser.py
-        import_dialog.py
-        app_info.py
-        docs_viewer.py
-        changelog_viewer.py
-        jm_setup.py
-        log_manager.py
-        motor_info.py
-        draw_style_dialog.py
-        coils_per_pole_dialog.py
-        comments_dialog.py
-        coming_soon_dialog.py
-
-    managers/
-        __init__.py
-        json_manager.py
-        debug_logger.py
-        docs_manager.py
-
     ui/
         __init__.py
-        theme.py
+        form_builder.py
+        button_manager.py
         notifications.py
         components.py
         icon_button.py
-        connection_panel.py
-        connection_buttons.py
-        conflict_dialog.py
-        main_menu.py
-        zoom_panel.py
-        edit_diagram_panel.py             (NEW)
 
     utils/
         __init__.py
@@ -179,8 +166,15 @@ project/
             layout.py
             patterns.py
             connection.py
-            project_setup.py
+            form_fields.py
             export.py
+        theme/
+            __init__.py
+            theme.py
+            color_palette.py
+            button_theme.py
+            dialog_theme.py
+            icon_paths.py
 
     docs/
         index.json
@@ -191,7 +185,7 @@ project/
         credits.md
         icon_list.md
         changelog/
-            v0.0.1.md ... v0.1.3.md
+            v0.0.1.md ... v0.1.5.md
 
     logs/
 

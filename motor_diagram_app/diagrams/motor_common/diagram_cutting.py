@@ -39,7 +39,7 @@ def cut_coil_points(diagram, points):
     if x_min < cut_left < x_max:
         y_cut = result[0][1]
         for index in range(point_count - 1):
-            if x_positions[index] < cut_left < x_positions[index + 1]:
+            if x_positions[index] < cut_left <= x_positions[index + 1]:
                 t = (cut_left - x_positions[index]) / (
                     x_positions[index + 1] - x_positions[index]
                 )
@@ -62,7 +62,7 @@ def cut_coil_points(diagram, points):
     if x_min2 < cut_right < x_max2:
         y_cut = result[-1][1]
         for index in range(point_count - 1):
-            if x_positions2[index] < cut_right < x_positions2[index + 1]:
+            if x_positions2[index] <= cut_right < x_positions2[index + 1]:
                 t = (cut_right - x_positions2[index]) / (
                     x_positions2[index + 1] - x_positions2[index]
                 )

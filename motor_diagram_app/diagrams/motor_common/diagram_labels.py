@@ -10,7 +10,7 @@ Version: 0.1.5
 from kivy.core.window import Window
 from kivy.uix.label import Label
 
-from managers.json_manager import json_manager
+from services.json_manager import json_manager
 from diagrams.base.diagram_base import get_speed, mm_to_px
 
 from utils.constants import (
@@ -26,13 +26,13 @@ MAX_LABEL_TEX_H = 240.0
 
 
 def _screen_window_bounds(diagram):
-    if diagram.width > 120 and diagram.height > 120:
+    if diagram.width > 20 and diagram.height > 20:
         try:
-            vx1, vy1 = diagram.to_window(0, 0)
-            vx2, vy2 = diagram.to_window(diagram.width, diagram.height)
+            vx1, vy1 = diagram.to_window(diagram.x, diagram.y)
+            vx2, vy2 = diagram.to_window(diagram.right, diagram.top)
             return min(vx1, vx2), min(vy1, vy2), max(vx1, vx2), max(vy1, vy2)
         except Exception:
-            pass
+            return float(diagram.x), float(diagram.y), float(diagram.right), float(diagram.top)
     return 0.0, 0.0, float(Window.width), float(Window.height)
 
 
@@ -193,15 +193,10 @@ def update_phase_labels(diagram):
                 label.opacity = 0
             continue
         x_world = y_world = None
-        for wire in connection.wire_points:
-            if wire.wire_id == target_id:
-                x_world, y_world = wire.x, wire.y
+        for node in connection.nodes:
+            if node.node_id == target_id:
+                x_world, y_world = node.x, node.y
                 break
-        if x_world is None:
-            for junction in connection.junctions:
-                if junction.junction_id == target_id:
-                    x_world, y_world = junction.x, junction.y
-                    break
         if x_world is None:
             if label.opacity != 0:
                 label.opacity = 0
@@ -344,15 +339,10 @@ def export_diagram_labels(diagram):
             if not tid:
                 continue
             xw = yw = None
-            for wp in conn.wire_points:
-                if wp.wire_id == tid:
-                    xw, yw = wp.x, wp.y
+            for node in conn.nodes:
+                if node.node_id == tid:
+                    xw, yw = node.x, node.y
                     break
-            if xw is None:
-                for j in conn.junctions:
-                    if j.junction_id == tid:
-                        xw, yw = j.x, j.y
-                        break
             if xw is not None:
                 col = (0.0, 0.6, 0.0, 1) if lbl_txt == 'R' else (0.8, 0.0, 0.0, 1)
                 vb.text(lbl_txt, xw + 0.5, yw + shift + 0.5, 40, col)

@@ -65,8 +65,8 @@ class TouchHandler:
                 wx, wy, d.SCREEN_scale, d.GRID_cell_size_px
             )
             if hit is not None:
-                kind, obj = hit
-                if kind == 'junction':
+                _kind, obj = hit
+                if getattr(obj, 'is_movable', False):
                     d._drag_target = obj
                     d._drag_start_world = (wx, wy)
                     d._touch_on_point = True
@@ -151,7 +151,16 @@ class TouchHandler:
             x1, y1 = d._pencil_start
             if d._pencil_current is not None:
                 x2, y2 = d._pencil_current
-                d.connection.draw_pencil_line(x1, y1, x2, y2)
+                res = d.connection.draw_pencil_line(x1, y1, x2, y2)
+                if isinstance(res, list) and res:
+                    from kivy.app import App
+                    from services import connection_service
+                    connection_service.show_conflict_form(App.get_running_app(), res)
+                elif res is None:
+                    err = d.connection.get_last_error()
+                    if err:
+                        from ui.notifications import show_error
+                        show_error(err, 3)
             d._pencil_start = None
             d._pencil_current = None
             d._rebuild_all()

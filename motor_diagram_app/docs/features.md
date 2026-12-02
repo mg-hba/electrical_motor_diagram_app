@@ -1,86 +1,44 @@
-Features - v0.1.3
+Features - v0.1.5
 
 Winding Diagrams
 
 - Two Layer and Single Layer windings
 - Three coil patterns: Lap, Triangle, Concentric
 - Chained <-> Concentric conversion preserves first and second arms
+- Lap <-> Triangle switching automatically shifts existing connection nodes & wires (`delta_y` sync)
 - Coils are cut at x = 0.5 and x = all_slots + 0.5
 - Grid range is 0.5 .. all_slots + 0.5
 - Independent Chained / Concentric groups
-- Two independent coil spans
-- Automatic span recomputation
+- Two independent coil spans & automatic span recomputation
 - Automatic speed calculation (6000 / Poles = RPM)
 - 90-degree diagram rotation
-- Edit Diagram mode (main and phase shift)
-- Diamonds at x = -1 for shift control
+- Edit Diagram mode (main and phase shift) with diamonds at x = -1
 
-Connection Mode
+Connection Mode (Port-Based Netlist Architecture)
 
-- Full modular connection package
-- 3-button conflict dialog
-- Golden rule: no point on a line without a junction
-- Junction auto-cleanup
-- Hollow junction and wire point squares
-- Phase endpoints (R and U) with labels
-- Box Select
-- Drag and Drop for junctions
-- Pencil mode with auto-attach
-- Hand / Select toggle
-- Undo / Redo / Reset (30 levels)
-- Wire points stored without shift (shift applied at draw time)
+- Clean 6-module netlist engine (`core/connection/`: models, graph, operations, selection, renderer, layer)
+- Unified `ConnectionNode` (`■` source `N_s_001`.. bottom-port-only vs `□` node `N_001`.. 4 ports t/b/l/r)
+- Port-addressed lines (`L_001=N_s_001b,N_001t`) stored cleanly in v0.1.5 JSON schema
+- Downward Pull branches from free bottom port on L/T-corners without error dialogs
+- 2-button (`Connect` / `Delete`) dialog for `cross_node` collisions & 3-button (`Connect` / `Pass Over` / `Stop Before`) dialog for `cross_line` crossings (in both Pull and Pencil modes)
+- Full-net stroke-width highlight preserves R (orange), U (purple), and unassigned (blue) colors
+- Short-circuit protection (R + U cannot connect), Undo / Redo / Reset (30 levels), Box Select & Node Drag
 
 Zoom and Pan
 
-- Pinch zoom (2 fingers)
-- Pan with single finger
-- Zoom bounds: auto-fit to 100x
-- Anchored zoom
-- Zoom box: toggle, unlimited use
-- Zoom history: 4 levels
-- Floating collapsible zoom panel
+- Pinch zoom (2 fingers), single-finger pan, bounds auto-fit to 100x
+- Anchored zoom, toggle zoom box, 4-level zoom history
+- Docked Zoom tab + compact 1-row floating Zoom Tools form
 
-Export
+Main Workspace & Form Architecture
 
-- 6 formats: SVG, PDF, PNG, JPG, EPS, DXF
-- 300 DPI
-- Full page layout (no zoom)
-- Line width and font size scale independent of page
-- zarin.png logo in both left and right of info table
-- Table text sizes by row type (header / body / comment)
+- 3-pane workspace: ActionBar (top, max 25%), Layout/DrawBar (middle), CommentBar (bottom)
+- Docked left ToolBar palette (max 20%) + compact floating Toolbox forms (1-row Zoom & Edit, 7x2 square-grid Connection)
+- Unified FormBuilder engine (`forms/`) with per-form & per-step geometry persistence (`forms_state.json`)
+- Unified `services/` package separated cleanly from `app/main_app.py`
 
-UI
+Export, UI & Project Management
 
-- Full Icon System: every button shows a PNG icon
-- IconTextButton: icon + text with whole-row click
-- Icons in all dialogs, menus, notifications, and panels
-- Automatic text fallback when icon is missing
-- Dropdown main menu (Windows File-menu style)
-- Version suffix on all titles
-- App Info with 6 category buttons (docs-driven)
-- Unified notifications with type icons
-- Centralized theme
-
-Table
-
-- Table inside info_area (with 2mm margin)
-- Two logos in info_area (left, right)
-- 7 rows x 6 cols
-- Row types: header / body / comment
-- Header rows: bold text, blue background
-- Body rows: normal text, white background
-- Comment row: gray background
-- Font size / color per row type (display + export)
-
-Project Management
-
-- JSON storage
-- Open / Save with file browser
-- Auto-draw on load
-- Comments field
-- Coils per pole manual distribution
-- Diagram shift (main + phase) per group
-
-Offline
-
-- Completely offline
+- 6 export formats (SVG, PDF, PNG, JPG, EPS, DXF) at 300 DPI with zarin.png logo
+- App Info with 6 docs-driven categories and in-app changelog viewer
+- JSON storage with multi-step project wizard & standalone settings pages

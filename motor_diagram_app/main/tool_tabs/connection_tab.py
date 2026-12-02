@@ -1,13 +1,25 @@
+"""
+================================================================================
+File: main/tool_tabs/connection_tab.py
+Purpose: Connection controls view shared by docked tool_bar tab (vertical) and
+         floating Connection Toolbox form (compact 2-row square icon grid).
+Version: 0.1.5
+================================================================================
+"""
+
 from kivy.clock import Clock
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
 from main.tool_tabs.action_dispatcher import ActionDispatcher, register_action
-from main.tool_tabs.bridge_0132 import TabAppHost, get_connection_actions_module, resolve_icon
+from main.tool_tabs.host import TabAppHost, resolve_icon
 from main.tool_tabs.registry import register_tab
+from services import connection_service
+from services.mode_coordinator import register_connection_view
 from ui.button_manager import button_manager
 from utils.theme import Theme
 
@@ -18,7 +30,7 @@ CONNECTION_ITEMS = [
     ("crossing", "Cross", "primary"),
     ("phase_r", "R", "primary"),
     ("phase_u", "U", "primary"),
-    ("clear", "SelAll", "primary"),
+    ("clear", "Sel", "primary"),
     ("pencil", "Pencil", "primary"),
     ("hand", "Hand", "primary"),
     ("back", "Undo", "neutral"),
@@ -28,55 +40,73 @@ CONNECTION_ITEMS = [
     ("cancel", "Cancel", "danger"),
 ]
 
+TOGGLE_ACTIONS = {"delete", "crossing", "pencil", "hand"}
+
 
 class ConnectionTabView(BoxLayout):
-    """Connection tools docked inside tool_bar replacing FloatingConnectionPanel."""
+    """Connection tools shared between docked tool_bar tab and floating toolbox form."""
 
-    def __init__(self, host: TabAppHost, **kwargs):
+    def __init__(
+        self,
+        host: TabAppHost,
+        scope: str = "tool_tab_connection",
+        show_header: bool = True,
+        button_height: int = 26,
+        font_size: str = "9sp",
+        layout_mode: str = "vertical",
+        **kwargs,
+    ):
         super().__init__(
             orientation="vertical",
-            spacing=dp(3),
+            spacing=dp(4 if layout_mode == "compact" else 3),
             padding=[dp(2), dp(2), dp(2), dp(2)],
             **kwargs,
         )
         self.host = host
+        self.scope = scope
+        self.layout_mode = layout_mode
         self._buttons = {}
 
-        header = Label(
-            text="CONN",
-            font_size="10sp",
-            bold=True,
-            color=(0.14, 0.24, 0.40, 1.0),
-            size_hint_y=None,
-            height=dp(16),
-        )
-        self.add_widget(header)
+        if show_header:
+            header = Label(
+                text="CONN",
+                font_size="10sp",
+                bold=True,
+                color=(0.14, 0.24, 0.40, 1.0),
+                size_hint_y=None,
+                height=dp(16),
+            )
+            self.add_widget(header)
+
+        if layout_mode == "compact":
+            self._build_compact(font_size)
+            return
 
         self.mode_btn = button_manager.create_icon_text_button(
             text="Start",
             icon_name="connection",
             on_press=lambda _b: self._toggle_connection_mode(),
-            name="tab_conn_toggle",
+            name=f"{scope}_toggle",
             style="primary",
-            height=26,
-            icon_size=13,
-            font_size="9sp",
-            scope="tool_tab_connection",
+            height=button_height,
+            icon_size=max(13, int(button_height * 0.5)),
+            font_size=font_size,
+            scope=scope,
         )
         self.mode_btn.size_hint = (1, None)
-        self.mode_btn.height = dp(26)
+        self.mode_btn.height = dp(button_height)
         self.add_widget(self.mode_btn)
 
         step_row = BoxLayout(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(26),
+            height=dp(max(26, button_height)),
             spacing=dp(2),
         )
         step_row.add_widget(
             Label(
                 text="Step:",
-                font_size="9sp",
+                font_size=font_size,
                 color=Theme.TEXT_SECONDARY,
                 size_hint_x=0.48,
             )
@@ -99,7 +129,7 @@ class ConnectionTabView(BoxLayout):
 
         self.selected_label = Label(
             text="Selected: -",
-            font_size="9sp",
+            font_size=font_size,
             color=Theme.TEXT_SECONDARY,
             halign="center",
             valign="middle",
@@ -122,38 +152,155 @@ class ConnectionTabView(BoxLayout):
 
         for act_name, fallback_txt, style in CONNECTION_ITEMS:
             icon_path = resolve_icon("connection", act_name)
-            btn = button_manager.create_icon_text_button(
-                text=fallback_txt,
-                icon_name=icon_path or act_name,
-                on_press=lambda _b, a=act_name: self._dispatch_action(a),
-                name=f"tab_conn_{act_name}",
-                style=style,
-                height=26,
-                icon_size=13,
-                font_size="9sp",
-                scope="tool_tab_connection",
-            )
+            btn_name = f"{scope}_{act_name}"
+            if act_name in TOGGLE_ACTIONS:
+                active_style = "danger" if act_name == "delete" else "warning"
+                btn = button_manager.create_toggle_button(
+                    text=fallback_txt,
+                    icon_name=icon_path or act_name,
+                    on_press=lambda _b, a=act_name: self._dispatch_action(a),
+                    name=btn_name,
+                    is_active=False,
+                    height=button_height,
+                    icon_size=max(13, int(button_height * 0.5)),
+                    font_size=font_size,
+                    scope=scope,
+                    group="diagram_tools",
+                    active_style=active_style,
+                    inactive_style=style,
+                )
+            else:
+                btn = button_manager.create_icon_text_button(
+                    text=fallback_txt,
+                    icon_name=icon_path or act_name,
+                    on_press=lambda _b, a=act_name: self._dispatch_action(a),
+                    name=btn_name,
+                    style=style,
+                    height=button_height,
+                    icon_size=max(13, int(button_height * 0.5)),
+                    font_size=font_size,
+                    scope=scope,
+                )
             btn.size_hint = (1, None)
-            btn.height = dp(26)
+            btn.height = dp(button_height)
             self._buttons[act_name] = btn
             btn_col.add_widget(btn)
 
         scroll.add_widget(btn_col)
         self.add_widget(scroll)
 
+    def _build_compact(self, font_size: str):
+        top_bar = BoxLayout(
+            orientation="horizontal",
+            size_hint_y=None,
+            height=dp(30),
+            spacing=dp(4),
+        )
+        self.mode_btn = button_manager.create_icon_text_button(
+            text="Start",
+            icon_name="connection",
+            on_press=lambda _b: self._toggle_connection_mode(),
+            name=f"{self.scope}_toggle",
+            style="primary",
+            width=80,
+            height=30,
+            icon_size=15,
+            font_size="10sp",
+            scope=self.scope,
+        )
+        top_bar.add_widget(self.mode_btn)
+
+        top_bar.add_widget(
+            Label(
+                text="Step:",
+                font_size="10sp",
+                color=Theme.TEXT_SECONDARY,
+                size_hint_x=None,
+                width=dp(32),
+            )
+        )
+        self.pull_step_input = TextInput(
+            text="1",
+            multiline=False,
+            input_filter="int",
+            size_hint_x=None,
+            width=dp(34),
+            font_size="11sp",
+            halign="center",
+            background_color=Theme.INPUT_BG,
+            foreground_color=Theme.INPUT_TEXT,
+            padding=[dp(2), dp(5), dp(2), dp(5)],
+        )
+        self.pull_step_input.bind(text=self._on_pull_step_change)
+        self.pull_step_input.bind(on_text_validate=self._on_pull_enter)
+        top_bar.add_widget(self.pull_step_input)
+
+        self.selected_label = Label(
+            text="Selected: -",
+            font_size=font_size,
+            color=Theme.TEXT_SECONDARY,
+            halign="left",
+            valign="middle",
+            size_hint_x=1,
+            shorten=True,
+            shorten_from="right",
+        )
+        self.selected_label.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+        top_bar.add_widget(self.selected_label)
+        self.add_widget(top_bar)
+
+        grid = GridLayout(
+            cols=7,
+            rows=2,
+            spacing=dp(4),
+            padding=[dp(2), dp(2), dp(2), dp(2)],
+            size_hint=(1, 1),
+        )
+        for act_name, fallback_txt, style in CONNECTION_ITEMS:
+            icon_path = resolve_icon("connection", act_name)
+            btn_name = f"{self.scope}_{act_name}"
+            if act_name in TOGGLE_ACTIONS:
+                active_style = "danger" if act_name == "delete" else "warning"
+                btn = button_manager.create_icon_button(
+                    icon_name=icon_path or act_name,
+                    text=fallback_txt,
+                    on_press=lambda _b, a=act_name: self._dispatch_action(a),
+                    name=btn_name,
+                    size=(36, 34),
+                    scope=self.scope,
+                    mode="toggle",
+                    is_active=False,
+                    group="diagram_tools",
+                    active_style=active_style,
+                    inactive_style=style,
+                )
+            else:
+                btn = button_manager.create_icon_button(
+                    icon_name=icon_path or act_name,
+                    text=fallback_txt,
+                    on_press=lambda _b, a=act_name: self._dispatch_action(a),
+                    name=btn_name,
+                    style=style,
+                    size=(36, 34),
+                    scope=self.scope,
+                )
+            btn.size_hint = (1, 1)
+            self._buttons[act_name] = btn
+            grid.add_widget(btn)
+
+        self.add_widget(grid)
+
     def _toggle_connection_mode(self):
         app = self.host.app
         if app is not None:
-            from app.app_connection import handle_connection_toggle
-            handle_connection_toggle(app)
+            connection_service.toggle_connection_mode(app)
 
     def _dispatch_action(self, act_name: str):
         app = self.host.app
         if app is not None and act_name not in ("apply", "cancel"):
             widget = getattr(app, "winding_widget", None)
             if widget is not None and not getattr(widget.connection, "active", False):
-                from app.app_connection import open_connection_panel
-                open_connection_panel(app)
+                connection_service.open_connection_mode(app)
         ActionDispatcher.dispatch(act_name, self.host)
 
     def _on_pull_step_change(self, instance, value):
@@ -178,8 +325,9 @@ class ConnectionTabView(BoxLayout):
             return 1
 
     def set_connection_active(self, active: bool):
-        self.mode_btn.set_text("Active" if active else "Start")
-        self.mode_btn.set_style("success" if active else "primary")
+        self.mode_btn.set_text("Start")
+        self.mode_btn.set_style("primary")
+        self.mode_btn.set_enabled(not active)
         if not active:
             self.selected_label.text = "Selected: -"
             self.highlight_delete_mode(False)
@@ -205,114 +353,114 @@ class ConnectionTabView(BoxLayout):
             self._buttons["redo"].set_style("primary" if can_redo else "neutral")
 
     def highlight_delete_mode(self, active):
-        if "delete" in self._buttons:
-            self._buttons["delete"].set_style("danger" if active else "primary")
+        btn = self._buttons.get("delete")
+        if btn is not None:
+            if not active:
+                btn.active_style = "danger"
+            btn.set_active(bool(active))
 
     def highlight_crossing_mode(self, active):
-        if "crossing" in self._buttons:
-            self._buttons["crossing"].set_style("warning" if active else "primary")
+        btn = self._buttons.get("crossing")
+        if btn is not None:
+            btn.set_active(bool(active))
 
     def highlight_pencil_mode(self, active):
-        if "pencil" in self._buttons:
-            self._buttons["pencil"].set_style("warning" if active else "primary")
+        btn = self._buttons.get("pencil")
+        if btn is not None:
+            btn.set_active(bool(active))
 
     def highlight_select_box_mode(self, active):
-        if "hand" in self._buttons:
-            self._buttons["hand"].set_style("warning" if active else "primary")
-            self._buttons["hand"].set_text("Box" if active else "Hand")
+        btn = self._buttons.get("hand")
+        if btn is not None:
+            btn.set_active(bool(active))
+            if self.layout_mode != "compact":
+                btn.set_text("Box" if active else "Hand")
 
     def set_R_active(self, active):
-        if "phase_r" in self._buttons:
-            self._buttons["phase_r"].set_style("warning" if active else "primary")
+        btn = self._buttons.get("phase_r")
+        if btn is not None:
+            btn.set_style("warning" if active else "primary")
 
     def set_U_active(self, active):
-        if "phase_u" in self._buttons:
-            self._buttons["phase_u"].set_style("accent_purple" if active else "primary")
+        btn = self._buttons.get("phase_u")
+        if btn is not None:
+            btn.set_style("accent_purple" if active else "primary")
 
     def set_group_clear_active(self, active):
-        if "delete" in self._buttons:
-            self._buttons["delete"].set_style("warning" if active else "primary")
-
-
-def _call_legacy_conn(func_name: str, host: TabAppHost):
-    mod = get_connection_actions_module()
-    if mod is not None and hasattr(mod, func_name):
-        try:
-            getattr(mod, func_name)(host)
-            return True
-        except Exception as exc:
-            print(f"[connection_tab] Error calling {func_name}: {exc}")
-    return False
+        btn = self._buttons.get("delete")
+        if btn is not None:
+            btn.active_style = "warning" if active else "danger"
+            btn.set_active(bool(active))
 
 
 @register_action("pull")
 def _act_pull(host: TabAppHost):
-    _call_legacy_conn("handle_connection_pull", host)
+    connection_service.pull_selected(host)
 
 
 @register_action("connect")
 def _act_connect(host: TabAppHost):
-    _call_legacy_conn("handle_connection_connect", host)
+    connection_service.connect_selected(host)
 
 
 @register_action("delete")
 def _act_delete(host: TabAppHost):
-    _call_legacy_conn("handle_connection_delete", host)
+    connection_service.toggle_delete_mode(host)
 
 
 @register_action("crossing")
 def _act_crossing(host: TabAppHost):
-    _call_legacy_conn("handle_connection_crossing", host)
+    connection_service.toggle_crossing_mode(host)
 
 
 @register_action("phase_r")
 def _act_phase_r(host: TabAppHost):
-    _call_legacy_conn("handle_connection_phase_start", host)
+    connection_service.phase_start(host)
 
 
 @register_action("phase_u")
 def _act_phase_u(host: TabAppHost):
-    _call_legacy_conn("handle_connection_phase_end", host)
+    connection_service.phase_end(host)
 
 
 @register_action("clear")
 def _act_clear(host: TabAppHost):
-    _call_legacy_conn("handle_connection_clear", host)
+    connection_service.toggle_select_all(host)
 
 
 @register_action("pencil")
 def _act_pencil(host: TabAppHost):
-    _call_legacy_conn("handle_connection_pencil", host)
+    connection_service.toggle_pencil_mode(host)
 
 
 @register_action("hand")
 def _act_select_box(host: TabAppHost):
-    _call_legacy_conn("handle_connection_select_box", host)
+    connection_service.toggle_select_box_mode(host)
 
 
 @register_action("back")
 def _act_back(host: TabAppHost):
-    _call_legacy_conn("handle_connection_back", host)
+    connection_service.undo_connection(host)
 
 
 @register_action("redo")
 def _act_redo(host: TabAppHost):
-    _call_legacy_conn("handle_connection_redo", host)
+    connection_service.redo_connection(host)
 
 
 @register_action("conn_reset")
 def _act_reset(host: TabAppHost):
-    _call_legacy_conn("handle_connection_reset", host)
+    connection_service.reset_connection(host)
 
 
 @register_action("apply")
 def _act_apply(host: TabAppHost):
-    _call_legacy_conn("apply_connection", host)
+    connection_service.apply_connection(host)
 
 
 @register_action("cancel")
 def _act_cancel(host: TabAppHost):
-    _call_legacy_conn("cancel_connection", host)
+    connection_service.cancel_connection(host)
 
 
 @register_tab(tab_id="connection", title="Conn", icon_name="connection", order=20)
@@ -322,6 +470,9 @@ def build_connection_tab(context):
         host = TabAppHost(context=context)
         context["_conn_host"] = host
 
-    view = ConnectionTabView(host=host)
+    view = ConnectionTabView(host=host, scope="tool_tab_connection", show_header=True)
     host.connection_tab = view
+    app = host.app
+    if app is not None:
+        register_connection_view(app, view)
     return view

@@ -38,6 +38,9 @@ class AppButton(ButtonBehavior, BoxLayout):
         enabled=True,
         scope=None,
         name=None,
+        group=None,
+        active_style="toggle_on",
+        inactive_style="toggle_off",
         **kwargs,
     ):
         w_px, h_px = size
@@ -76,6 +79,9 @@ class AppButton(ButtonBehavior, BoxLayout):
         self._on_press_callback = on_press_callback
         self.button_name = name
         self.scope = scope
+        self.group = group
+        self.active_style = active_style
+        self.inactive_style = inactive_style
         self._custom_bg = None
         self._custom_fg = None
 
@@ -99,7 +105,7 @@ class AppButton(ButtonBehavior, BoxLayout):
         if self.disabled:
             return "disabled"
         if self.mode == "toggle":
-            return "toggle_on" if self.is_active else "toggle_off"
+            return self.active_style if self.is_active else self.inactive_style
         return self.style_name
 
     def _apply_style_tokens(self):
@@ -304,7 +310,10 @@ class AppButton(ButtonBehavior, BoxLayout):
             if self._overlay_color_instr is not None:
                 self._overlay_color_instr.rgba = (1.0, 1.0, 1.0, 0.18)
         elif self.mode == "toggle":
-            self.set_active(not self.is_active)
+            next_active = not self.is_active
+            if next_active and self.group:
+                button_manager.deactivate_group(self.group, except_button=self)
+            self.set_active(next_active)
             if self._on_press_callback:
                 self._on_press_callback(self)
 
@@ -326,29 +335,50 @@ class ButtonManager:
     def __init__(self):
         self._buttons = {}
         self._scopes = {}
+        self._groups = {}
 
-    def _register(self, widget, name=None, scope=None):
+    def _register(self, widget, name=None, scope=None, group=None):
         if name:
             self._buttons[name] = widget
             if scope:
                 self._scopes.setdefault(scope, set()).add(name)
+        grp = group or getattr(widget, "group", None)
+        if grp:
+            self._groups.setdefault(grp, set()).add(widget)
         return widget
 
     def unregister(self, name):
-        self._buttons.pop(name, None)
+        btn = self._buttons.pop(name, None)
         for names in self._scopes.values():
             names.discard(name)
+        if btn is not None:
+            for members in self._groups.values():
+                members.discard(btn)
 
     def clear_scope(self, scope):
         names = self._scopes.pop(scope, set())
         for name in names:
-            self._buttons.pop(name, None)
+            btn = self._buttons.pop(name, None)
+            if btn is not None:
+                for members in self._groups.values():
+                    members.discard(btn)
+
+    def deactivate_group(self, group, except_button=None):
+        members = self._groups.get(group)
+        if not members:
+            return
+        for btn in list(members):
+            if btn is except_button:
+                continue
+            if getattr(btn, "is_active", False):
+                btn.set_active(False)
 
     def create_button(self, **kwargs):
         name = kwargs.get("name")
         scope = kwargs.get("scope")
+        group = kwargs.get("group")
         widget = AppButton(**kwargs)
-        return self._register(widget, name=name, scope=scope)
+        return self._register(widget, name=name, scope=scope, group=group)
 
     def create_icon_button(
         self,
@@ -429,6 +459,9 @@ class ButtonManager:
         is_active=False,
         scope=None,
         radius=None,
+        group=None,
+        active_style="toggle_on",
+        inactive_style="toggle_off",
         **kwargs,
     ):
         size_hint = (None, None) if width is not None else (1, None)
@@ -450,9 +483,12 @@ class ButtonManager:
             radius=radius,
             name=name,
             scope=scope,
+            group=group,
+            active_style=active_style,
+            inactive_style=inactive_style,
             **kwargs,
         )
-        return self._register(widget, name=name, scope=scope)
+        return self._register(widget, name=name, scope=scope, group=group)
 
     def create_toggle_button(
         self,
@@ -467,6 +503,7 @@ class ButtonManager:
         font_size="12sp",
         scope=None,
         radius=None,
+        group=None,
         **kwargs,
     ):
         return self.create_icon_text_button(
@@ -483,6 +520,7 @@ class ButtonManager:
             font_size=font_size,
             scope=scope,
             radius=radius,
+            group=group,
             **kwargs,
         )
 

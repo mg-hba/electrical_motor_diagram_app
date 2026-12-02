@@ -1,55 +1,93 @@
 from kivy.clock import Clock
-from kivy.graphics import Color, Line, Rectangle
+from kivy.graphics import (
+    Color,
+    Line,
+    Rectangle,
+    StencilPop,
+    StencilPush,
+    StencilUnUse,
+    StencilUse,
+)
 from kivy.metrics import dp
-from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.widget import Widget
-
-from main.tool_bar import ToolBarSection
-from ui.form_builder import FormStateStore
 
 TOOL_BAR_STATE_KEY = "main_tool_bar"
 
 
-class VerticalSplitter(Widget):
-    """Vertical splitter between tool_bar and diagram layout pane with easy touch hit area."""
+class _ClippedDiagramContainer(FloatLayout):
+    """Stencil-clipped diagram host that syncs its child widget synchronously."""
 
-    def __init__(self, on_drag_x, on_drag_end=None, grip_color=(0.14, 0.26, 0.42, 1.0), **kwargs):
+    def __init__(self, **kwargs):
+        super().__init__(size_hint=(None, None), **kwargs)
+        with self.canvas.before:
+            StencilPush()
+            self._stencil_rect = Rectangle(pos=self.pos, size=self.size)
+            StencilUse()
+        with self.canvas.after:
+            StencilUnUse()
+            StencilPop()
+        self.bind(pos=self._sync_bounds, size=self._sync_bounds)
+
+    def _sync_bounds(self, *_args):
+        self._stencil_rect.pos = self.pos
+        self._stencil_rect.size = self.size
+        for child in self.children:
+            child.pos = self.pos
+            child.size = self.size
+
+
+class VerticalSplitter(Widget):
+    """Thin faint vertical divider with bold contrasting grip handle aligned at BOTTOM."""
+
+    def __init__(
+        self,
+        on_drag_x,
+        on_drag_start=None,
+        on_drag_end=None,
+        grip_color=(0.14, 0.26, 0.42, 1.0),
+        line_color=(0.72, 0.78, 0.86, 0.85),
+        **kwargs,
+    ):
         super().__init__(**kwargs)
-        self.size_hint = (None, 1)
-        self.width = dp(10)
+        self.size_hint = (None, None)
+        self.width = dp(2)
         self._dragging = False
         self._last_x = 0.0
+        self._on_drag_start = on_drag_start
         self._on_drag_x = on_drag_x
         self._on_drag_end = on_drag_end
 
-        with self.canvas.before:
-            Color(0.80, 0.84, 0.90, 1.0)
-            self._bg = Rectangle(pos=self.pos, size=self.size)
+        with self.canvas.after:
+            Color(*line_color)
+            self._hairline = Line(points=[0, 0, 0, 0], width=dp(1.2))
             Color(*grip_color)
-            self._v_line = Line(points=[0, 0, 0, 0], width=dp(2.0))
+            self._v_handle = Line(points=[0, 0, 0, 0], width=dp(3.4), cap="round")
 
         self.bind(pos=self._sync, size=self._sync)
 
     def _hit_test(self, pos):
-        pad_x = dp(12)
+        pad_x = dp(14)
         return (self.x - pad_x <= pos[0] <= self.right + pad_x) and (
             self.y <= pos[1] <= self.top
         )
 
     def _sync(self, *_args):
-        self._bg.pos = self.pos
-        self._bg.size = self.size
         cx = self.x + self.width * 0.5
-        cy = self.y + self.height * 0.5
-        half_h = min(dp(28), self.height * 0.25)
-        self._v_line.points = [cx, cy - half_h, cx, cy + half_h]
+        self._hairline.points = [cx, self.y, cx, self.top]
+        handle_h = min(dp(44), max(dp(18), self.height * 0.14))
+        inset_y = dp(6)
+        y1 = self.y + inset_y
+        y2 = min(self.top - inset_y, y1 + handle_h)
+        self._v_handle.points = [cx, y1, cx, y2]
 
     def on_touch_down(self, touch):
         if self._hit_test(touch.pos):
             touch.grab(self)
             self._dragging = True
             self._last_x = touch.x
+            if self._on_drag_start:
+                self._on_drag_start()
             return True
         return super().on_touch_down(touch)
 
@@ -73,47 +111,22 @@ class VerticalSplitter(Widget):
 
 
 class DrowBarSection(FloatLayout):
-    """layout_bar pane: persisted tool_bar palette on the left, live diagram layout on the right."""
+    """layout_bar pane hosting the clipped diagram layout."""
 
-    MIN_TOOL_W = dp(56)
-
-    def __init__(self, app=None, bg_color=(0.94, 0.96, 0.98, 1.0), **kwargs):
+    def __init__(self, app=None, bg_color=(0.96, 0.98, 1.00, 1.0), **kwargs):
         super().__init__(size_hint=(1, 1), **kwargs)
         self.app = app
         self._winding_widget = None
-
-        saved = FormStateStore.load_all().get(TOOL_BAR_STATE_KEY, {})
-        self._tool_ratio = float(saved.get("tool_ratio", 0.14))
 
         with self.canvas.before:
             Color(*bg_color)
             self._bg = Rectangle(pos=self.pos, size=self.size)
 
-        self.layout_container = BoxLayout(
-            orientation="vertical",
-            size_hint=(None, None),
-            padding=0,
-            spacing=0,
-        )
-
-        self._tool_context = {
-            "app": app,
-            "drow_section": self,
-            "layout_container": self.layout_container,
-        }
-        self.tool_bar = ToolBarSection(context=self._tool_context)
-        self.splitter = VerticalSplitter(
-            on_drag_x=self._on_splitter_drag,
-            on_drag_end=self._save_tool_ratio,
-        )
-
-        self.add_widget(self.tool_bar)
-        self.add_widget(self.splitter)
+        self.layout_container = _ClippedDiagramContainer()
         self.add_widget(self.layout_container)
 
         self.bind(pos=self._layout_drow, size=self._layout_drow)
         Clock.schedule_once(lambda _dt: self._layout_drow(), 0)
-        Clock.schedule_once(lambda _dt: self._layout_drow(), 0.1)
 
     @property
     def winding_widget(self):
@@ -123,7 +136,7 @@ class DrowBarSection(FloatLayout):
         self.layout_container.clear_widgets()
         self._winding_widget = widget
         if widget is not None:
-            widget.size_hint = (1, 1)
+            widget.size_hint = (None, None)
             self.layout_container.add_widget(widget)
             self._layout_drow()
             Clock.schedule_once(lambda _dt: self._fit_diagram(), 0.05)
@@ -133,44 +146,8 @@ class DrowBarSection(FloatLayout):
             if self._winding_widget.width > 20 and self._winding_widget.height > 20:
                 self._winding_widget.auto_fit()
 
-    def _save_tool_ratio(self):
-        total_w = float(self.width)
-        if total_w <= 1.0:
-            return
-        self._tool_ratio = max(0.05, min(0.60, self.tool_bar.width / total_w))
-        FormStateStore.save_dict(
-            TOOL_BAR_STATE_KEY,
-            {"tool_ratio": round(float(self._tool_ratio), 6)},
-        )
-
-    def _on_splitter_drag(self, dx):
-        total_w = float(self.width)
-        if total_w <= 1.0:
-            return
-        max_tool_w = max(self.MIN_TOOL_W, total_w * 0.60)
-        new_tool_w = min(max(self.tool_bar.width + dx, self.MIN_TOOL_W), max_tool_w)
-        self._tool_ratio = new_tool_w / total_w
-        self._layout_drow()
-
     def _layout_drow(self, *_args):
         self._bg.pos = self.pos
         self._bg.size = self.size
-        w, h = float(self.width), float(self.height)
-        if w <= 1.0 or h <= 1.0:
-            return
-
-        sp_w = self.splitter.width
-        min_w = min(self.MIN_TOOL_W, w * 0.30)
-        max_w = max(min_w, w - sp_w - dp(40))
-        tool_w = min(max(min_w, w * self._tool_ratio), max_w)
-
-        self.tool_bar.pos = (self.x, self.y)
-        self.tool_bar.size = (tool_w, h)
-
-        self.splitter.pos = (self.x + tool_w, self.y)
-        self.splitter.size = (sp_w, h)
-
-        layout_x = self.x + tool_w + sp_w
-        layout_w = max(dp(20), w - tool_w - sp_w)
-        self.layout_container.pos = (layout_x, self.y)
-        self.layout_container.size = (layout_w, h)
+        self.layout_container.pos = self.pos
+        self.layout_container.size = (max(1.0, float(self.width)), max(1.0, float(self.height)))

@@ -7,7 +7,7 @@ Version: 0.1.5
 """
 
 from diagrams.motor_common import BaseMotorDiagram
-from managers.json_manager import json_manager
+from services.json_manager import json_manager
 
 from utils.constants import (
     X_SHIFT,
@@ -63,6 +63,7 @@ class TwoLayerMotorDiagram(BaseMotorDiagram):
         self.redraw()
 
     def _emit_wire_points(self):
+        prev_points = json_manager.get_last_wire_points() or []
         points = []
         pattern = self._get_pattern()
         pattern_id = pattern.pattern_id
@@ -83,6 +84,7 @@ class TwoLayerMotorDiagram(BaseMotorDiagram):
         repeat_count = int(self.poles)
         max_slot = self.all_slots + coil_span_adjusted + 5
         y_offset = self.get_diagram_area_bottom()
+        seq = 1
 
         for pole_index in range(repeat_count):
             pole_start = pole_index * pole_step + 1
@@ -102,12 +104,14 @@ class TwoLayerMotorDiagram(BaseMotorDiagram):
                     if x_start > boundary_high:
                         x_start = x_start - all_slots
                     points.append({
-                        'id': 'P%d_s' % (pole_index + 1),
+                        'id': f'N_s_{seq:03d}',
+                        'label': 'P%d_s' % (pole_index + 1),
                         'pole': pole_index,
                         'type': 'start',
                         'x': x_start,
                         'y': y_vals[0] + y_offset,
                     })
+                    seq += 1
                 if coil_index == loop_count - 1:
                     if pattern_id == 'concentric':
                         outer_coil_end = (pole_start + (loop_count - 1) + coil_span_adjusted)
@@ -117,14 +121,27 @@ class TwoLayerMotorDiagram(BaseMotorDiagram):
                     if x_end > boundary_high:
                         x_end = x_end - all_slots
                     points.append({
-                        'id': 'P%d_e' % (pole_index + 1),
+                        'id': f'N_s_{seq:03d}',
+                        'label': 'P%d_e' % (pole_index + 1),
                         'pole': pole_index,
                         'type': 'end',
                         'x': x_end,
                         'y': y_vals[-1] + y_offset,
                     })
+                    seq += 1
+
+        if (
+            prev_points
+            and len(prev_points) == len(points)
+            and prev_points[0].get('id') == points[0].get('id')
+        ):
+            delta_y = float(points[0]['y']) - float(prev_points[0].get('y', points[0]['y']))
+            if abs(delta_y) > 1e-4:
+                json_manager.shift_connection_y(delta_y)
+                self.connection.shift_all_y(delta_y)
 
         json_manager.set_last_wire_points(points)
+        json_manager.update_project_field('wire_points', points)
 
     def _build_world_segments(self, pattern, coil_span_adjusted,
                               shift_main, shift_phase, export_mode):

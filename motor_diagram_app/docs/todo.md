@@ -1,4 +1,4 @@
-TODO List - v0.1.3
+TODO List - v0.1.5
 
 HIGH Priority
 
@@ -7,8 +7,7 @@ HIGH Priority
 - Implement DXF Importer
 - Implement PDF Importer
 - Implement Raster Importer (PNG / JPG / EPS)
-- Add type hints to entire project
-- Write unit tests for connection layer
+- Expand automated UI & integration test coverage
 - DXF logo support (currently not supported)
 
 MEDIUM Priority
@@ -18,10 +17,8 @@ MEDIUM Priority
 - Free-hand drawing with pencil (multi-segment)
 - Custom paper sizes
 - Add phase diagram rendering for Single Layer
-- Split exporters/vector_exporter.py
-- Split managers/json_manager.py
-- Split core/connection/layer.py
-- Split core/connection/operations.py
+- Split services/exporters/vector_exporter.py
+- Split services/json_manager.py
 
 LOW Priority
 
